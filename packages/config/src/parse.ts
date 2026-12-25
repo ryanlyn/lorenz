@@ -31,6 +31,7 @@ import {
   type TrackerRegistry,
 } from "@lorenz/tracker-sdk";
 
+import { applyAcceptance, validateAcceptance } from "./acceptance.js";
 import { hooksAliases, normalizeAliases } from "./aliases.js";
 import { warnConfigDeprecations } from "./deprecations.js";
 import { defaultAgentRecords, defaultSettings, type DefaultSettingsOptions } from "./defaults.js";
@@ -125,6 +126,7 @@ export function parseConfig(
 
   settings.hooks = parseHooks(settings.hooks, parsed.hooks ?? {});
   if (settings.workspace.isolation === "none") assertNoWorkspaceHooks(settings.hooks);
+  if (parsed.acceptance) applyAcceptance(settings, parsed.acceptance);
   settings.agent = parseAgentSettings(
     settings.agent,
     parsed.agent ?? {},
@@ -208,6 +210,7 @@ export function validateDispatchConfig(
 
   const provider = trackers.require(settings.tracker.kind);
   provider.validateDispatch?.(settings);
+  validateAcceptance(settings);
 
   if (tools && settings.toolOptions !== undefined) {
     for (const [pack, options] of Object.entries(settings.toolOptions)) {

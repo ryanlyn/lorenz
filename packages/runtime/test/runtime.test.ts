@@ -16,6 +16,7 @@ import {
   runtimeAdapters,
   slotKey,
 } from "@lorenz/cli";
+import { AcceptanceExhaustedError } from "@lorenz/agent-runner";
 import { registerLinearTracker } from "@lorenz/linear-tracker";
 import {
   createState,
@@ -38,6 +39,7 @@ import type {
   WorkflowDefinition,
 } from "@lorenz/cli";
 import type {
+  AcceptanceReport,
   ClockPort,
   TrackerIssueEventPage,
   TrackerIssueEventQuery,
@@ -3819,6 +3821,7 @@ test("runtime re-arms exhausted work when an authorized human message arrives", 
 test("runtime tells the runner which attempt it is on", async () => {
   const issue = issueFixture("issue-attempt", "MT-ATTEMPT");
   const workflow = workflowFixture();
+  workflow.settings.agent.maxRetryAttempts = 2;
   workflow.settings.agent.maxRetryBackoffMs = 1;
   const seen: Array<number | null | undefined> = [];
   const runtime = new LorenzRuntime(
@@ -3834,10 +3837,8 @@ test("runtime tells the runner which attempt it is on", async () => {
       },
     }),
   );
-  for (let poll = 0; poll < 3; poll += 1) {
-    await runtime.pollOnce({ waitForRuns: true });
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
+  await runtime.pollOnce({ waitForRuns: true });
+  await waitFor(() => runtime.snapshot().exhausted?.length === 1, 2_000);
   runtime.stop();
   assert.deepEqual(seen, [null, 1, 2]);
 });
@@ -6655,3 +6656,170 @@ async function fileExists(filePath: string): Promise<boolean> {
     throw error;
   }
 }
+
+test("an acceptance failure parks the issue at once and keeps its evidence", async () => {
+  const issue = issueFixture("issue-acceptance", "MT-ACCEPTANCE");
+  const workflow = workflowFixture();
+  workflow.settings.agent.maxRetryAttempts = 5;
+  const report: AcceptanceReport = {
+    phase: "exhausted",
+    round: 3,
+    maxRounds: 3,
+    checks: [{ name: "tests", passed: false, exitCode: 1, durationMs: 10, output: "1 failed" }],
+    review: null,
+    revision: "abc123",
+    dirty: false,
+  };
+  const moved: string[] = [];
+  const runtime = new LorenzRuntime(
+    runtimeOptions({
+      workflow,
+      client: {
+        fetchCandidateIssues: async () => [issue],
+        fetchIssuesByIds: async () => [issue],
+        transitionIssue: async (issueId, state) => {
+          moved.push(`${issueId}:${state}`);
+        },
+      },
+      runner: async (input) => {
+        await input.transitionIssue?.(input.issue, "In Progress");
+        input.onUpdate?.({ type: "acceptance", message: report });
+        throw new AcceptanceExhaustedError(report);
+      },
+    }),
+  );
+
+  await runtime.pollOnce({ waitForRuns: true });
+  runtime.stop();
+  const snapshot = runtime.snapshot();
+  assert.deepEqual(moved, ["issue-acceptance:In Progress"]);
+  assert.equal(snapshot.retrying.length, 0);
+  assert.match(snapshot.exhausted?.[0]?.error ?? "", /acceptance_exhausted/);
+  assert.deepEqual(snapshot.runHistory[0]?.acceptance, report);
+  assert.ok(
+    snapshot.recentEvents.some((event) =>
+      event.message.includes("MT-ACCEPTANCE acceptance exhausted (round 3/3): failed tests"),
+    ),
+  );
+});
+
+test("acceptance refuses to start on a tracker that cannot move issues", async () => {
+  const workflow = workflowFixture();
+  workflow.settings.acceptance = {
+    state: "In Review",
+    acceptedState: "Done",
+    reworkState: "In Progress",
+    maxRounds: 3,
+    checks: [{ name: "tests", run: "true", timeoutMs: 1_000 }],
+    review: null,
+  };
+  let dispatched = false;
+  const runtime = new LorenzRuntime(
+    runtimeOptions({
+      workflow,
+      client: {
+        fetchCandidateIssues: async () => [issueFixture("issue-1", "MT-1")],
+        fetchIssuesByIds: async () => [],
+      },
+      runner: async () => {
+        dispatched = true;
+        throw new Error("unreachable");
+      },
+    }),
+  );
+  await runtime.pollOnce({ waitForRuns: true }).catch(() => undefined);
+  runtime.stop();
+  assert.equal(dispatched, false);
+  assert.match(runtime.snapshot().poll.lastError ?? "", /cannot move issues/);
+});
+
+test.each([
+  ["Done", "completed", "success", undefined],
+  ["Cancelled", "canceled", "canceled", "stopped: terminal"],
+] as const)(
+  "a run cut short because its issue moved to %s still appears in history",
+  async (state, stateType, outcome, error) => {
+    let issue = issueFixture("issue-cut-short", "MT-CUT-SHORT");
+    let started = false;
+    const runtime = new LorenzRuntime(
+      runtimeOptions({
+        workflow: workflowFixture(),
+        client: {
+          fetchCandidateIssues: async () => (started ? [] : [issue]),
+          fetchIssuesByIds: async () => [issue],
+        },
+        runner: async (input) => {
+          started = true;
+          return new Promise((_resolve, reject) => {
+            input.abortSignal?.addEventListener("abort", () =>
+              reject(new Error("agent_run_aborted")),
+            );
+          });
+        },
+      }),
+    );
+
+    await runtime.pollOnce();
+    await waitFor(() => started, 1_000);
+    issue = { ...issue, state, stateType };
+    await runtime.pollOnce();
+    runtime.stop();
+
+    const history = runtime.snapshot().runHistory;
+    assert.equal(history.length, 1);
+    assert.equal(history[0]?.outcome, outcome);
+    assert.equal(history[0]?.state, state);
+    assert.equal(history[0]?.error, error);
+  },
+);
+
+test("a run whose work was accepted is left to finish by itself", async () => {
+  let issue = issueFixture("issue-accepted", "MT-ACCEPTED");
+  let finish: (() => void) | undefined;
+  let aborted = false;
+  const runtime = new LorenzRuntime(
+    runtimeOptions({
+      workflow: workflowFixture(),
+      client: {
+        fetchCandidateIssues: async () => (finish ? [] : [issue]),
+        fetchIssuesByIds: async () => [issue],
+      },
+      runner: async (input) => {
+        input.abortSignal?.addEventListener("abort", () => {
+          aborted = true;
+        });
+        input.onUpdate?.({
+          type: "acceptance",
+          message: {
+            phase: "accepted",
+            round: 1,
+            maxRounds: 3,
+            checks: [],
+            review: null,
+            revision: null,
+            dirty: false,
+          },
+        });
+        issue = { ...issue, state: "Done", stateType: "completed" };
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        return { workspace: "/tmp/ws", turnCount: 1, agentKind: "codex", finalIssue: issue };
+      },
+    }),
+  );
+
+  await runtime.pollOnce();
+  await waitFor(
+    () => finish !== undefined && runtime.snapshot().running[0]?.acceptance !== undefined,
+    1_000,
+  );
+  await runtime.pollOnce();
+  assert.equal(aborted, false);
+  assert.equal(runtime.snapshot().runHistory.length, 0);
+
+  finish?.();
+  await waitFor(() => runtime.snapshot().runHistory.length === 1, 1_000);
+  runtime.stop();
+  assert.equal(runtime.snapshot().runHistory[0]?.outcome, "success");
+});

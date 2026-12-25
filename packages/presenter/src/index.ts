@@ -6,10 +6,12 @@ import type {
 } from "@lorenz/runtime-events";
 import { humanizeAgentMessage } from "@lorenz/humanize";
 import {
+  acceptanceSummary,
   dispatchBlockReasonLabel,
   durationMs,
   redactDiagnosticText,
   redactDiagnosticValue,
+  type AcceptanceReport,
   type UsageTotals,
 } from "@lorenz/domain";
 
@@ -18,6 +20,7 @@ import {
   issuePayloadSchema,
   opsStatePayloadSchema,
   runsResultPayloadSchema,
+  type AcceptancePayload,
   type ClaimStorePayload,
   type DaemonPayload,
   type IssuePayload,
@@ -261,8 +264,9 @@ function runningRunPayload(entry: RuntimeRunningEntry, logFile: string | null): 
     usage_totals: usagePayload(usage),
     turn_count: entry.turnCount,
     failure_reason: null,
+    acceptance: acceptancePayload(entry.acceptance),
     last_event: entry.lastEvent ?? null,
-    last_message: summarizeMessage(entry.lastMessage),
+    last_message: lastMessagePayload(entry),
     last_event_at: entry.lastEventAt ?? null,
     started_at: entry.startedAt,
     ended_at: null,
@@ -303,8 +307,9 @@ function historyRunPayload(entry: RuntimeRunHistoryEntry, logFile: string | null
     usage_totals: usagePayload(usage),
     turn_count: entry.turnCount,
     failure_reason: entry.error === undefined ? null : redactDiagnosticText(entry.error),
+    acceptance: acceptancePayload(entry.acceptance),
     last_event: entry.lastEvent ?? null,
-    last_message: summarizeMessage(entry.lastMessage),
+    last_message: lastMessagePayload(entry),
     last_event_at: entry.lastEventAt ?? null,
     started_at: entry.startedAt,
     ended_at: entry.endedAt,
@@ -318,6 +323,44 @@ function historyRunPayload(entry: RuntimeRunHistoryEntry, logFile: string | null
       entry.issueIdentifier,
     ),
   };
+}
+
+function acceptancePayload(report: AcceptanceReport | null | undefined): AcceptancePayload | null {
+  if (!report) return null;
+  const { review } = report;
+  return {
+    phase: report.phase,
+    round: report.round,
+    max_rounds: report.maxRounds,
+    summary: acceptanceSummary(report),
+    revision: report.revision,
+    dirty: report.dirty,
+    checks: report.checks.map((check) => ({
+      name: check.name,
+      passed: check.passed,
+      exit_code: check.exitCode,
+      duration_ms: check.durationMs,
+      output: check.output,
+    })),
+    review: review && {
+      agent_kind: review.agentKind,
+      verdict: review.verdict,
+      summary: review.summary,
+      findings: review.findings,
+    },
+  };
+}
+
+/** The last message as one line; acceptance evidence already has a purpose-built one. */
+function lastMessagePayload(entry: {
+  lastEvent?: string | null | undefined;
+  lastMessage?: unknown;
+  acceptance?: AcceptanceReport | null | undefined;
+}): string | null {
+  if (entry.lastEvent === "acceptance" && entry.acceptance) {
+    return acceptanceSummary(entry.acceptance);
+  }
+  return summarizeMessage(entry.lastMessage);
 }
 
 function blockedEntryPayload(entry: RuntimeSnapshot["blocked"][number]) {
@@ -348,7 +391,7 @@ function runningEntryPayload(entry: RuntimeRunningEntry) {
     executor_pid: entry.executorPid ?? null,
     usage_totals: usagePayload(entry.usageTotals),
     last_event: entry.lastEvent ?? null,
-    last_message: summarizeMessage(entry.lastMessage),
+    last_message: lastMessagePayload(entry),
     started_at: entry.startedAt,
     last_event_at: entry.lastEventAt ?? null,
     tokens: tokenPayload(entry.usageTotals),
@@ -370,7 +413,7 @@ function runningIssuePayload(entry: RuntimeRunningEntry) {
     state: entry.state,
     started_at: entry.startedAt,
     last_event: entry.lastEvent ?? null,
-    last_message: summarizeMessage(entry.lastMessage),
+    last_message: lastMessagePayload(entry),
     last_event_at: entry.lastEventAt ?? null,
     tokens: tokenPayload(entry.usageTotals),
   };

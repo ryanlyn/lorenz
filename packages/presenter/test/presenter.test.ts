@@ -428,3 +428,44 @@ function snapshotFixture(): RuntimeSnapshot {
     recentEvents: [],
   };
 }
+
+test("presenter exposes acceptance evidence on runs", () => {
+  const snapshot = snapshotFixture();
+  const run = snapshot.runHistory[0]!;
+  run.lastEvent = "acceptance";
+  run.acceptance = {
+    phase: "exhausted",
+    round: 3,
+    maxRounds: 3,
+    checks: [{ name: "tests", passed: true, exitCode: 0, durationMs: 1200, output: "" }],
+    review: {
+      agentKind: "claude",
+      verdict: "reject",
+      summary: "Empty input crashes.",
+      findings: ["parse throws"],
+    },
+    revision: "abc123",
+    dirty: true,
+  };
+
+  const result = runsPayload(snapshot, { id: run.id });
+  assert.equal(result.status, "ok");
+  if (result.status !== "ok" || result.payload.view !== "run") throw new Error("expected a run");
+  const summary = "acceptance exhausted (round 3/3): claude rejected it: Empty input crashes.";
+  assert.equal(result.payload.run.last_message, summary);
+  assert.deepEqual(result.payload.run.acceptance, {
+    phase: "exhausted",
+    round: 3,
+    max_rounds: 3,
+    summary,
+    revision: "abc123",
+    dirty: true,
+    checks: [{ name: "tests", passed: true, exit_code: 0, duration_ms: 1200, output: "" }],
+    review: {
+      agent_kind: "claude",
+      verdict: "reject",
+      summary: "Empty input crashes.",
+      findings: ["parse throws"],
+    },
+  });
+});

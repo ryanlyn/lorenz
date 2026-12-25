@@ -162,6 +162,10 @@ export const localToolProvider: ToolProvider = {
   name: "local",
   validateOptions: (options) => validateLocalToolOptions(options),
   toolSpecs: () => localToolSpecs(),
+  requestedState: (name, input) =>
+    name === "local_update_status" && isRecord(input) && typeof input.status === "string"
+      ? input.status
+      : null,
   executeTool: async (name, input, context) => executeLocalTool(name, input, context.settings),
 };
 

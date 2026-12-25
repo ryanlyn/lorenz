@@ -143,6 +143,33 @@ export type OpsStatePayload = z.infer<typeof opsStatePayloadSchema>;
 
 // --- Runs views ---
 
+export const acceptancePayloadSchema = z.object({
+  phase: z.enum(["checking", "reviewing", "accepted", "rejected", "exhausted"]),
+  round: z.number(),
+  max_rounds: z.number(),
+  summary: z.string(),
+  revision: z.string().nullable(),
+  dirty: z.boolean(),
+  checks: z.array(
+    z.object({
+      name: z.string(),
+      passed: z.boolean(),
+      exit_code: z.number().nullable(),
+      duration_ms: z.number(),
+      output: z.string(),
+    }),
+  ),
+  review: z
+    .object({
+      agent_kind: z.string(),
+      verdict: z.enum(["accept", "reject"]),
+      summary: z.string(),
+      findings: z.array(z.string()),
+    })
+    .nullable(),
+});
+export type AcceptancePayload = z.infer<typeof acceptancePayloadSchema>;
+
 export const runPayloadSchema = z.object({
   id: z.string(),
   issue_id: z.string(),
@@ -161,6 +188,7 @@ export const runPayloadSchema = z.object({
   usage_totals: usageTotalsPayloadSchema,
   turn_count: z.number(),
   failure_reason: z.string().nullable(),
+  acceptance: acceptancePayloadSchema.nullable(),
   last_event: z.string().nullable(),
   last_message: z.string().nullable(),
   last_event_at: z.string().nullable(),

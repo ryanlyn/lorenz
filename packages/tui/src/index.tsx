@@ -1,6 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Box, Text, useApp, useInput, useStdin, useStdout } from "ink";
-import { dispatchBlockReasonLabel, isRecord, type AgentUpdateType } from "@lorenz/domain";
+import {
+  acceptanceSummary,
+  dispatchBlockReasonLabel,
+  isRecord,
+  type AgentUpdateType,
+} from "@lorenz/domain";
 import type { RuntimeSnapshot } from "@lorenz/runtime-events";
 import {
   arrayAt,
@@ -25,6 +30,12 @@ export {
 } from "@lorenz/humanize";
 
 type RunningEntry = RuntimeSnapshot["running"][number];
+
+/** What the run last did, in one line. */
+function runActivityText(run: RunningEntry): string {
+  if (run.lastEvent === "acceptance" && run.acceptance) return acceptanceSummary(run.acceptance);
+  return humanizeAgentMessage(run.lastMessage ?? null);
+}
 
 /** Stable identity for one run across snapshots (a re-dispatch is a new run). */
 function runKey(run: RunningEntry): string {
@@ -758,7 +769,7 @@ export function formatAgentDetail(
     );
   }
   lines.push(
-    `   ${s(color, "▸ ", ansi)}${styledCell(color, humanizeAgentMessage(run.lastMessage ?? null), ansi, { max: Math.max(16, columns - 6) })}`,
+    `   ${s(color, "▸ ", ansi)}${styledCell(color, runActivityText(run), ansi, { max: Math.max(16, columns - 6) })}`,
   );
 
   let tapeLimit = options.eventsLimit ?? DEFAULT_EVENTS_LIMIT;
@@ -995,7 +1006,7 @@ function formatRunningRow(
       color: "33",
     },
     ...(runSparkline ? { spark: { text: runSparkline(run), color: "32" } } : {}),
-    activity: { text: humanizeAgentMessage(run.lastMessage ?? null), color: "36" },
+    activity: { text: runActivityText(run), color: "36" },
   });
 }
 

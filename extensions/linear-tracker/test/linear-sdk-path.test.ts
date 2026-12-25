@@ -660,3 +660,54 @@ test("SDK path projectBySlug parses teams and states", async () => {
   assert.equal(project.teams[0]?.states[1]?.name, "Done");
   assert.equal(project.teams[0]?.states[1]?.type, "completed");
 });
+
+test("transitionIssue resolves the state name within the issue's team", async () => {
+  const calls: Array<{ query: string; variables: Record<string, unknown> }> = [];
+  const mockRequest = vi.fn(async (query: string, variables: Record<string, unknown>) => {
+    calls.push({ query, variables });
+    if (query.includes("commentCreate")) return { commentCreate: { success: true } };
+    if (query.includes("issueUpdate")) {
+      return {
+        issueUpdate: {
+          success: true,
+          issue: {
+            id: "issue-1",
+            identifier: "MT-1",
+            title: "T",
+            state: { id: "state-done", name: "Done", type: "completed" },
+            labels: { nodes: [] },
+            inverseRelations: { nodes: [] },
+          },
+        },
+      };
+    }
+    return {
+      issue: {
+        team: {
+          states: {
+            nodes: [
+              { id: "state-todo", name: "Todo" },
+              { id: "state-done", name: "Done" },
+            ],
+          },
+        },
+      },
+    };
+  });
+  const settings = parseConfig(
+    { tracker: { kind: "linear", api_key: "lin_api_test", project_slug: "mono" } },
+    {},
+  );
+  const client = new LinearClient(settings, { graphqlClient: mockGraphqlClient(mockRequest) });
+
+  await client.transitionIssue("issue-1", "done");
+  assert.deepEqual(calls[1]?.variables, { id: "issue-1", input: { stateId: "state-done" } });
+
+  await client.commentIssue("issue-1", "Receipt");
+  assert.deepEqual(calls[2]?.variables, { input: { issueId: "issue-1", body: "Receipt" } });
+
+  await assert.rejects(
+    () => client.transitionIssue("issue-1", "Shipped"),
+    /linear state not found: Shipped \(available: Todo, Done\)/,
+  );
+});

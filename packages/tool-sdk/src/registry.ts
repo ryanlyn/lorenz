@@ -90,6 +90,8 @@ export async function executeMountedTool(
   for (const pack of packs) {
     if (pack.toolSpecs(context.settings).some((spec) => spec.name === name)) {
       try {
+        const refusal = reservedStateRefusal(pack.requestedState?.(name, input), context.settings);
+        if (refusal !== null) return toolFailure(refusal);
         return await pack.executeTool(name, input, context);
       } catch (error) {
         return toolFailure(errorMessage(error));
@@ -100,4 +102,17 @@ export async function executeMountedTool(
     pack.toolSpecs(context.settings).map((spec) => spec.name),
   );
   return unsupportedToolFailure(name, supported);
+}
+
+/** With acceptance configured, only Lorenz may declare work accepted. */
+function reservedStateRefusal(
+  requested: string | null | undefined,
+  { acceptance }: Settings,
+): string | null {
+  if (!acceptance || typeof requested !== "string") return null;
+  if (requested.trim().toLowerCase() !== acceptance.acceptedState.trim().toLowerCase()) return null;
+  return (
+    `"${acceptance.acceptedState}" is set by Lorenz after it verifies the work. ` +
+    `Move the issue to "${acceptance.state}" to request verification.`
+  );
 }

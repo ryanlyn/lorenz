@@ -248,6 +248,10 @@ export async function executeDiscordTool(
 export const discordToolProvider: ToolProvider = {
   name: "discord",
   toolSpecs: () => discordToolSpecs(),
+  requestedState: (name, input) =>
+    name === "discord_update_status" && isRecord(input) && typeof input.status === "string"
+      ? input.status
+      : null,
   executeTool: async (name, input, context) =>
     executeDiscordTool(
       name,

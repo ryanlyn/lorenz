@@ -16,9 +16,10 @@ import {
   type SlotReservation,
 } from "@lorenz/orchestrator";
 import { settingsForIssueState, validateDispatchConfig } from "@lorenz/config";
-import { runAgentAttempt, type RunResult } from "@lorenz/agent-runner";
+import { AcceptanceExhaustedError, runAgentAttempt, type RunResult } from "@lorenz/agent-runner";
 import { workflowFileChanged, workflowStampsEqual } from "@lorenz/workflow";
 import {
+  acceptanceSummary,
   boundTrackerIssueEventText,
   durationMs,
   errorMessage,
@@ -43,6 +44,7 @@ import type {
   RuntimeSnapshot,
 } from "@lorenz/runtime-events";
 import type {
+  AcceptanceReport,
   AgentKind,
   AgentUpdate,
   WorkerPoolSettings,
@@ -166,6 +168,7 @@ export interface LorenzRuntimeOptions {
  */
 const POISON_WORKER_ERROR_PREFIXES = [
   "ssh_timeout:",
+  "ssh_connection_failed:",
   "remote_home_lookup_failed:",
   "workspace_prepare_failed:",
   // A REMOTE workspace hook (run over SSH against the worker's workerHost) that exits
@@ -889,6 +892,11 @@ export class LorenzRuntime {
       this.emit();
       await this.reloadWorkflowIfConfigured();
       this.validateDispatch(this.workflow.settings);
+      if (this.workflow.settings.acceptance && !this.client.transitionIssue) {
+        throw new Error(
+          "acceptance is configured, but this tracker cannot move issues on Lorenz's behalf",
+        );
+      }
       await this.cleanupTerminalWorkspacesOnce();
       await this.reconcileStalledRuns();
       const reconciled = await this.reconcileTrackedIssues();
@@ -1369,6 +1377,14 @@ export class LorenzRuntime {
           if (!next) throw new Error(`tracker issue missing during active run: ${current.id}`);
           return next;
         },
+        ...(trackerClient.transitionIssue && {
+          transitionIssue: async (current: Issue, state: string) =>
+            trackerClient.transitionIssue?.(current.id, state),
+        }),
+        ...(trackerClient.commentIssue && {
+          commentIssue: async (current: Issue, body: string) =>
+            trackerClient.commentIssue?.(current.id, body),
+        }),
         subscribeIssueEvents: (listener) => handle.subscribeIssueEvents(listener),
         ...(trackerClient.fetchIssueEvents
           ? {
@@ -1449,6 +1465,7 @@ export class LorenzRuntime {
           remainsActive: true,
           error: errorMessage(error),
           retryKind: "failure",
+          terminal: error instanceof AcceptanceExhaustedError,
         });
       } catch (finishError) {
         this.recordClaimStoreFailure("claim_finish_failed", finishError);
@@ -1714,6 +1731,11 @@ export class LorenzRuntime {
       });
     }
     if (tracked.size === 0) return empty;
+    const acceptedIssueIds = new Set(
+      snapshot.running
+        .filter((entry) => entry.acceptance?.phase === "accepted")
+        .map((entry) => entry.issue.id),
+    );
 
     const trackedByClient = new Map<RuntimeTrackerClient, string[]>();
     for (const [issueId, meta] of tracked) {
@@ -1739,6 +1761,9 @@ export class LorenzRuntime {
       const meta = tracked.get(issue.id);
       if (!meta) continue;
       const settings = meta.workflow.settings;
+      // Lorenz moved this issue itself and the run is wrapping up: stopping its session, running
+      // after_run. Its own completion path does the rest; stall detection covers one that hangs.
+      if (acceptedIssueIds.has(issue.id)) continue;
       const active = issueIsActive(issue, settings);
       const routed = routedToThisWorker(issue, settings);
       if (active && routed && !issueHasOpenBlockers(issue, settings)) {
@@ -1755,7 +1780,8 @@ export class LorenzRuntime {
     }
     for (const [issueId, meta] of tracked.entries()) {
       if (!completedRefreshIds.has(issueId) || refreshedIds.has(issueId)) continue;
-      if (!(await this.releaseTrackedIssue(issueId))) continue;
+      if (!(await this.releaseTrackedIssue(issueId, { outcome: "canceled", reason: "missing" })))
+        continue;
       this.addEvent("run_reconciled", `${meta.identifier} missing`);
     }
     return outcome;
@@ -1844,9 +1870,13 @@ export class LorenzRuntime {
     workerHost?: string | null,
     settings: WorkflowDefinition["settings"] = this.workflow.settings,
   ): Promise<void> {
-    if (!(await this.releaseTrackedIssue(issue.id))) return;
-    const identifier = issue.identifier || fallbackIdentifier || issue.id;
     const reason = reconciliationStopReason(issue, settings);
+    const finished =
+      isTerminalState(issue.state, settings.tracker.terminalStates) &&
+      issue.stateType !== "canceled";
+    const outcome = finished ? "success" : "canceled";
+    if (!(await this.releaseTrackedIssue(issue.id, { outcome, reason, issue }))) return;
+    const identifier = issue.identifier || fallbackIdentifier || issue.id;
     if (!isTerminalState(issue.state, settings.tracker.terminalStates)) {
       this.addEvent("run_reconciled", `${identifier} ${reason}`);
       return;
@@ -1861,7 +1891,22 @@ export class LorenzRuntime {
     }
   }
 
-  private async releaseTrackedIssue(issueId: string): Promise<boolean> {
+  /**
+   * Drop every claim on an issue and stop its runs. Runs cut short here never reach their own
+   * completion path, so they are recorded now; otherwise work that finished between two polls
+   * would leave no trace in run history.
+   */
+  private async releaseTrackedIssue(
+    issueId: string,
+    stopped: { outcome: "success" | "canceled"; reason: string; issue?: Issue },
+  ): Promise<boolean> {
+    const stoppedRuns = this.orchestrator
+      .snapshot()
+      .running.filter((entry) => entry.issue.id === issueId)
+      .flatMap((entry) => {
+        const handle = this.activeRuns.get(slotKey(issueId, entry.slotIndex));
+        return handle ? [{ entry, runId: handle.runId }] : [];
+      });
     try {
       await this.orchestrator.cleanupIssueAsync(issueId);
     } catch (error) {
@@ -1869,6 +1914,26 @@ export class LorenzRuntime {
       return false;
     }
     this.abortIssueRuns(issueId);
+    const endedAt = this.clock.now().toISOString();
+    for (const { entry, runId } of stoppedRuns) {
+      const startedAt = entry.startedAt.toISOString();
+      this.recordHistory(
+        buildRunHistoryEntry({
+          id: runId,
+          issue: stopped.issue ?? entry.issue,
+          issueIdentifier: entry.identifier,
+          slotIndex: entry.slotIndex,
+          agentKind: entry.agentKind,
+          outcome: stopped.outcome,
+          turnCount: entry.turnCount,
+          runningEntry: entry,
+          startedAt,
+          endedAt,
+          durationMs: durationMs(startedAt, endedAt),
+          ...(stopped.outcome === "canceled" && { error: `stopped: ${stopped.reason}` }),
+        }),
+      );
+    }
     this.clearRetryTimer(issueId);
     this.exhaustedStates.delete(issueId);
     return true;
@@ -2155,6 +2220,7 @@ function buildRunHistoryEntry(input: BuildRunHistoryEntryInput): RuntimeRunHisto
     lastMessage: redactDiagnosticValue(entry?.lastAgentMessage),
     lastEventAt: entry?.lastAgentTimestamp?.toISOString() ?? null,
     retryAttempt: entry?.retryAttempt,
+    ...(entry?.acceptance && { acceptance: redactAcceptance(entry.acceptance) }),
   };
 }
 
@@ -2181,7 +2247,12 @@ function runtimeRunningEntry(entry: RunningEntry, runId: string | undefined): Ru
     workspacePath: entry.workspacePath,
     usageTotals: { ...entry.usageTotals },
     retryAttempt: entry.retryAttempt,
+    ...(entry.acceptance && { acceptance: redactAcceptance(entry.acceptance) }),
   };
+}
+
+function redactAcceptance(report: AcceptanceReport): AcceptanceReport {
+  return redactDiagnosticValue(report);
 }
 
 function liveSnapshotUsageTotals(
@@ -2262,6 +2333,9 @@ function exhaustionMessage(entry: {
 }
 
 function agentUpdateRuntimeMessage(issueIdentifier: string, update: AgentUpdate): string {
+  if (update.type === "acceptance") {
+    return `${issueIdentifier} ${redactDiagnosticText(acceptanceSummary(update.message))}`;
+  }
   if (update.type !== "hook_execution") return `${issueIdentifier} ${update.type}`;
   return hookExecutionRuntimeMessage(issueIdentifier, update.message);
 }

@@ -647,6 +647,40 @@ export class LinearClient {
     return data.issue.inverseRelations;
   }
 
+  /** Resolve a state name within the issue's own team, since Linear states are per team. */
+  async transitionIssue(issueId: string, state: string): Promise<void> {
+    const data = await this.graphql<{
+      issue: { team: { states: { nodes: Array<{ id: string; name: string }> } } } | null;
+    }>(
+      `query LorenzTsIssueTeamStates($id: String!, $first: Int!) {
+        issue(id: $id) {
+          team { states(first: $first) { nodes { id name } } }
+        }
+      }`,
+      { id: issueId, first: 250 },
+    );
+    if (!data.issue) throw new Error(`linear issue not found: ${issueId}`);
+    const wanted = state.trim().toLowerCase();
+    const states = data.issue.team.states.nodes;
+    const target = states.find((candidate) => candidate.name.trim().toLowerCase() === wanted);
+    if (!target) {
+      throw new Error(
+        `linear state not found: ${state} (available: ${states.map(({ name }) => name).join(", ")})`,
+      );
+    }
+    await this.updateIssueState(issueId, target.id);
+  }
+
+  async commentIssue(issueId: string, body: string): Promise<void> {
+    const data = await this.graphql<{ commentCreate: { success: boolean } }>(
+      `mutation LorenzTsCreateComment($input: CommentCreateInput!) {
+        commentCreate(input: $input) { success }
+      }`,
+      { input: { issueId, body } },
+    );
+    if (!data.commentCreate.success) throw new Error("linear commentCreate failed");
+  }
+
   private async parseProject(project: Record<string, unknown>): Promise<LinearProject> {
     const id = stringField(project, "id");
     const name = stringField(project, "name");

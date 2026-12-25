@@ -198,6 +198,14 @@ test("runs command renders cost, retries, run detail, and JSON branches", async 
             last_event: "turn_completed",
             last_event_at: "2026-05-05T00:00:02.000Z",
             failure_reason: null,
+            acceptance: {
+              phase: "accepted",
+              summary: "acceptance accepted (round 2/3)",
+              revision: "abc123",
+              dirty: true,
+              checks: [{ name: "tests", passed: true, duration_ms: 1500 }],
+              review: { verdict: "accept", agent_kind: "codex", findings: [] },
+            },
             log_hints: { lorenz_log_file: "/tmp/lorenz.log" },
           },
           related_runs: [
@@ -239,6 +247,10 @@ test("runs command renders cost, retries, run detail, and JSON branches", async 
     assert.equal(detailOptions.status, "ok");
     const detail = await runRunsCommand(detailOptions.options);
     assert.match(detail, /Run run-2/);
+    assert.match(
+      detail,
+      /revision=abc123 \(uncommitted changes\)\nacceptance accepted \(round 2\/3\)\n {2}pass tests 1s\n {2}accept by codex/,
+    );
     assert.match(detail, /worker=worker-1/);
     assert.match(detail, /Related runs/);
 

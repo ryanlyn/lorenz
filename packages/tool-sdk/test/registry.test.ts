@@ -99,3 +99,38 @@ test("a throwing pack surfaces as a failed result, not a transport error", async
   assert.equal(result.success, false);
   assert.match(result.error ?? "", /pack exploded/);
 });
+
+test("acceptance reserves the accepted state for Lorenz", async () => {
+  const executed: unknown[] = [];
+  const tracker: ToolProvider = {
+    ...pack("board", ["update_status"]),
+    requestedState: (_name, input) => (input as { status: string }).status,
+    executeTool: async (_name, input) => {
+      executed.push(input);
+      return { success: true };
+    },
+  };
+  const gated = {
+    tracker: {},
+    acceptance: { state: "In Review", acceptedState: "Done" },
+  } as unknown as Settings;
+  const move = async (status: string, withSettings: Settings) =>
+    executeMountedTool(
+      [tracker],
+      "update_status",
+      { status },
+      {
+        settings: withSettings,
+        fetchImpl: fetch,
+      },
+    );
+
+  const refused = await move(" done ", gated);
+  assert.equal(refused.success, false);
+  assert.match(refused.error!, /Move the issue to "In Review"/);
+  assert.deepEqual(executed, []);
+
+  assert.equal((await move("In Review", gated)).success, true);
+  assert.equal((await move("Cancelled", gated)).success, true);
+  assert.equal((await move("Done", settings)).success, true);
+});

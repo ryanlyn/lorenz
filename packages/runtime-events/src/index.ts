@@ -1,5 +1,11 @@
 import { AGENT_UPDATE_TYPES } from "@lorenz/domain";
-import type { AgentKind, AgentUpdateType, DispatchBlockEntry, UsageTotals } from "@lorenz/domain";
+import type {
+  AcceptanceReport,
+  AgentKind,
+  AgentUpdateType,
+  DispatchBlockEntry,
+  UsageTotals,
+} from "@lorenz/domain";
 
 export type RuntimeAppStatus = "starting" | "idle" | "polling" | "running" | "stopping" | "error";
 export type RuntimePollStatus = "idle" | "checking" | "error";
@@ -74,6 +80,8 @@ export interface RuntimeRunHistoryEntry {
   lastMessage?: unknown;
   lastEventAt?: string | null | undefined;
   retryAttempt?: number | null | undefined;
+  /** Evidence from the run's last acceptance round, when the workflow configures acceptance. */
+  acceptance?: AcceptanceReport | null | undefined;
 }
 
 export interface RuntimeRunningEntry {
@@ -98,6 +106,7 @@ export interface RuntimeRunningEntry {
   workspacePath?: string | null | undefined;
   usageTotals: UsageTotals;
   retryAttempt?: number | null | undefined;
+  acceptance?: AcceptanceReport | null | undefined;
 }
 
 export interface RuntimeRetryEntry {

@@ -74,7 +74,8 @@ interface Session extends AgentSession {
   agentConfig: AgentConfig;
   acpOptions: AcpAgentOptions;
   init: InitializeResponse;
-  mcpEndpoint: AgentMcpEndpointLease;
+  /** `null` when the session was opened without tools. */
+  mcpEndpoint: AgentMcpEndpointLease | null;
   /**
    * True when ACP created the endpoint lease. A coordinator-provided lease remains
    * under the coordinator's lifecycle so only one owner can release it.
@@ -156,6 +157,8 @@ export class Executor implements AgentExecutor {
      * acquires.
      */
     mcpEndpoint?: AgentMcpEndpointLease | null;
+    /** `"none"` opens the session without an MCP endpoint, leaving any supplied lease unused. */
+    tools?: "mounted" | "none" | undefined;
     onUpdate?: (update: AgentUpdate) => void;
   }): Promise<Session> {
     const workspace = await validateWorkspaceCwd(
@@ -166,20 +169,23 @@ export class Executor implements AgentExecutor {
     const agentKind = input.settings.agent.kind;
     const agentConfig = resolveAgentConfig(input.settings, agentKind);
     // Exactly one component owns endpoint release for the run.
-    const threadedEndpoint = input.mcpEndpoint ?? null;
+    const withoutTools = input.tools === "none";
+    const threadedEndpoint = withoutTools ? null : (input.mcpEndpoint ?? null);
     const ownsMcpEndpoint = threadedEndpoint === null;
     const acpOptions = acpAgentOptions(agentConfig);
     let mcpEndpoint: AgentMcpEndpointLease | null = null;
     let child: ChildProcessWithoutNullStreams | null = null;
     let session: Session | null = null;
     try {
-      mcpEndpoint =
-        threadedEndpoint ??
-        (await acquireAgentMcpEndpoint(
-          input.settings,
-          input.workerHost ?? null,
-          mcpTunnelTransport,
-        ));
+      if (!withoutTools) {
+        mcpEndpoint =
+          threadedEndpoint ??
+          (await acquireAgentMcpEndpoint(
+            input.settings,
+            input.workerHost ?? null,
+            mcpTunnelTransport,
+          ));
+      }
       child = startBridgeProcess(acpOptions.bridgeCommand, workspace, input.workerHost ?? null);
       const client = acpClient({
         workspace,
@@ -232,7 +238,7 @@ export class Executor implements AgentExecutor {
       session = nextSession;
       wireProcessEvents(session);
 
-      const sessionId = await openSession(session, [mcpEndpoint.acpServer()]);
+      const sessionId = await openSession(session, mcpEndpoint ? [mcpEndpoint.acpServer()] : []);
       session.sessionId = sessionId;
       this.emit(session, {
         type: "session_started",
@@ -518,7 +524,7 @@ export class Executor implements AgentExecutor {
       } finally {
         // A coordinator-provided per-run lease owns its endpoint lifecycle.
         // ACP releases only endpoints that it created itself.
-        if (session.ownsMcpEndpoint) await session.mcpEndpoint.release();
+        if (session.ownsMcpEndpoint) await session.mcpEndpoint?.release();
       }
     }
   }

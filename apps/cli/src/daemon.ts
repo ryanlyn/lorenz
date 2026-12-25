@@ -38,6 +38,7 @@ import {
   listIssueWorkspaceIdentifiers,
   removeIssueWorkspaces,
   runHook,
+  runWorkspaceCommand,
   type WorkspaceSkillOverlay,
 } from "@lorenz/workspace";
 import { mountedSkillSources } from "@lorenz/mcp";
@@ -271,6 +272,7 @@ function createRunAgentAttemptAdapters(): RunAgentAttemptAdapters {
         skillOverlay: resolveSkillOverlay(settings),
       }),
     runHook,
+    runWorkspaceCommand,
     executorFactory: async (settings) => {
       const kind = settings.agent.kind;
       const agent = settings.agents[kind];

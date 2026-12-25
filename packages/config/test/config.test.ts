@@ -21,6 +21,7 @@ import { registerMemoryTracker } from "@lorenz/memory-tracker";
 import { ToolRegistry } from "@lorenz/tool-sdk";
 import { TrackerRegistry } from "@lorenz/tracker-sdk";
 import { assert, tempDir, writeExecutable } from "@lorenz/test-utils";
+
 import type { DefaultSettingsOptions } from "@lorenz/config";
 
 // Private registries keep these tests hermetic: the process-wide default registries belong

@@ -1086,7 +1086,7 @@ test("ACP executor acquires AND releases its OWN endpoint when no mcpEndpoint is
   });
   // acp owns its own endpoint on the local path: it acquired a real one (the
   // default lorenz_local server) and releasing the session releases it.
-  assert.match(JSON.stringify(session.mcpEndpoint.acpServer()), /"name":"lorenz_local"/);
+  assert.match(JSON.stringify(session.mcpEndpoint?.acpServer()), /"name":"lorenz_local"/);
   await session.stop();
 
   const traceEvents = await readTrace(trace);
@@ -1791,3 +1791,27 @@ function reserveTcpPort(): Promise<number> {
     server.on("error", reject);
   });
 }
+
+test("ACP executor opens a session without tools when asked, leaving the supplied lease alone", async () => {
+  const root = await tempDir("lorenz-acp-no-tools");
+  const fake = await writeFakeBridge(root);
+  const trace = path.join(root, "trace.jsonl");
+  await fs.writeFile(path.join(root, "README.md"), "workspace read\n");
+  const settings = acpSettings(root, fake, trace, "new");
+  const lease = makeFakeEndpointLease();
+  const executor = new Executor("claude");
+  const session = await executor.startSession({
+    workspace: root,
+    settings,
+    issue: sampleIssue,
+    mcpEndpoint: lease,
+    tools: "none",
+  });
+  await session.stop();
+
+  assert.equal(session.mcpEndpoint, null);
+  assert.equal(lease.acpServerCalls, 0);
+  assert.equal(lease.releaseCalls, 0);
+  const newSession = (await readTrace(trace)).find((event) => event.method === "newSession");
+  assert.deepEqual(newSession?.params?.mcpServers, []);
+});

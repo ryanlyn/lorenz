@@ -16,7 +16,12 @@ import {
 import type { HookExecutionMessage, Settings } from "@lorenz/domain";
 import { assert, tempDir, sampleIssue, writeExecutable, settle } from "@lorenz/test-utils";
 
-import { runHook, syncWorkspaceSkills, type WorkspaceSkillOverlay } from "../src/index.js";
+import {
+  runHook,
+  runWorkspaceCommand,
+  syncWorkspaceSkills,
+  type WorkspaceSkillOverlay,
+} from "../src/index.js";
 
 let savedPath: string | undefined;
 
@@ -1133,3 +1138,38 @@ function restoreEnv(key: string, value: string | undefined): void {
   if (value === undefined) delete process.env[key];
   else process.env[key] = value;
 }
+
+test("runWorkspaceCommand reports how a local command ended instead of throwing", async () => {
+  const root = await tempDir("ws-command");
+  const run = async (command: string, timeoutMs = 5_000) =>
+    runWorkspaceCommand(command, root, { timeoutMs, issue: sampleIssue });
+
+  assert.deepEqual(await run("echo out; echo err >&2; exit 3"), {
+    exitCode: 3,
+    output: "out\nerr",
+  });
+  assert.equal((await run("echo {{ issue.identifier }}")).output, sampleIssue.identifier);
+  assert.deepEqual(await run("sleep 30", 50), { exitCode: null, output: "" });
+
+  const canceled = new AbortController();
+  canceled.abort();
+  await assert.rejects(
+    () => runWorkspaceCommand("true", root, { timeoutMs: 1_000, abortSignal: canceled.signal }),
+    /canceled/,
+  );
+});
+
+test("runWorkspaceCommand separates a failing remote command from a broken connection", async () => {
+  const root = await tempDir("ws-remote-command");
+  const trace = path.join(root, "ssh.trace");
+  await installFakeSsh(root, trace, "#!/bin/sh\necho failed\nexit 2\n");
+  const run = async () =>
+    runWorkspaceCommand("pnpm test", "/remote/MT-1", {
+      timeoutMs: 5_000,
+      workerHost: "localhost",
+    });
+  assert.equal((await run()).exitCode, 2);
+
+  await installFakeSsh(root, trace, "#!/bin/sh\necho 'Connection refused'\nexit 255\n");
+  await assert.rejects(run, /^ssh_connection_failed: localhost Connection refused$/);
+});

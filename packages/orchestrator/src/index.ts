@@ -121,6 +121,8 @@ export interface FinishOptions {
   remainsActive: boolean;
   error?: string | undefined;
   retryKind?: "failure" | "continuation" | undefined;
+  /** Park the issue as exhausted now, whatever retry budget is left. */
+  terminal?: boolean | undefined;
 }
 
 function zeroUsageTotals(): UsageTotals {
@@ -691,6 +693,7 @@ export class Orchestrator {
     if (update.workspacePath !== undefined) entry.workspacePath = update.workspacePath;
     if (update.type === "turn_completed") entry.turnCount += 1;
     if (isToolCallNotification(update)) entry.toolCallCount = (entry.toolCallCount ?? 0) + 1;
+    if (update.type === "acceptance") entry.acceptance = update.message;
     if (update.rateLimits !== undefined) this.state.rateLimits = update.rateLimits;
     if (update.usage) this.applyUsageUpdate(key, entry, update);
   }
@@ -712,7 +715,7 @@ export class Orchestrator {
     slotIndex: number,
     options: FinishOptions,
   ): FinishResult | null {
-    const { remainsActive, error, retryKind = "failure" } = options;
+    const { remainsActive, error, retryKind = "failure", terminal = false } = options;
     const key = slotKey(issueId, slotIndex);
     const entry = this.state.running.get(key);
     if (!entry) throw new NoopClaimStoreMutation();
@@ -732,7 +735,7 @@ export class Orchestrator {
       const attempt = (entry.retryAttempt ?? 0) + 1;
       const effective = settingsForIssueState(this.settings, entry.issue.state);
       this.state.completed.add(issueId);
-      if (attempt > effective.agent.maxRetryAttempts) {
+      if (terminal || attempt > effective.agent.maxRetryAttempts) {
         exhausted = {
           issueId,
           identifier: entry.identifier,
