@@ -20,6 +20,9 @@ export function cloneSettings(settings: Settings): Settings {
     workspace: { ...settings.workspace },
     worker: cloneWorkerSettings(settings.worker),
     hooks: { ...settings.hooks },
+    ...(settings.acceptance !== undefined && {
+      acceptance: structuredClone(settings.acceptance),
+    }),
     agent: { ...settings.agent, skills: [...settings.agent.skills] },
     agents: cloneAgentRecords(settings.agents),
     ...(settings.toolOptions !== undefined && {

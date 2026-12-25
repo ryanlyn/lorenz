@@ -42,7 +42,7 @@ Nothing checks `--url` and `--port` for mutual exclusion. Pass both and `--url` 
 | Flag | Param | Effect |
 | --- | --- | --- |
 | `--issue <id>` | `issue` | Keep runs whose `issue_identifier` or `issue_id` matches the value exactly. |
-| `--failed` | `failed` | Keep runs with outcome `failed` or `stalled`. |
+| `--failed` | `failed` | Keep runs with outcome `failed`, `stalled`, or `exhausted`. |
 | `--cost` | `cost` | Render the token-and-cost summary by agent plus the top runs by tokens. |
 | `--retries` | `retries` | Render the retry summary grouped by issue (issues with at least one retry attempt). |
 | `--id <runId>` | `id` | Render one run by id plus its related attempts on the same issue. |
@@ -60,16 +60,16 @@ The default invocation prints a summary line and a table. Column widths size to 
 ```text
 Run History
 
-total=6 running=1 success=3 failed=1 stalled=1 canceled=0
+total=6 running=1 success=3 failed=1 stalled=1 canceled=0 exhausted=0
 
-ID                ISSUE     AGENT   OUTCOME  ATTEMPT  TURNS  TOKENS  DURATION  SESSION
-----------------  --------  ------  -------  -------  -----  ------  --------  ---------------
-run-7c1a          ENG-412   codex   running  0        4      18204   42s       thr-92...a1f0c
-run-6b03          ENG-411   codex   success  0        9      53120   311s      thr-77...c4e21
-run-5f9d          ENG-410   claude  failed   2        3      9981    18s       thr-41...90b2d
+ID        ISSUE    AGENT   OUTCOME  ACCEPTANCE  ATTEMPT  TURNS  TOKENS  DURATION  SESSION
+--------  -------  ------  -------  ----------  -------  -----  ------  --------  ---------------
+run-7c1a  ENG-412  codex   running  reviewing   0        4      18204   42s       thr-92...a1f0c
+run-6b03  ENG-411  codex   success  accepted    0        9      53120   311s      thr-77...c4e21
+run-5f9d  ENG-410  claude  failed   n/a         2        3      9981    18s       thr-41...90b2d
 ```
 
-Each row is one run. `ATTEMPT` is the retry attempt (`0` for a first attempt). `TOKENS` is `tokens.total_tokens` for that run. `DURATION` renders as seconds once it reaches 1000 ms, otherwise milliseconds; an unknown duration shows `n/a`. `SESSION` is the `thread_id-turn_id` session id, compacted to `first6...last5` past 14 characters, or `n/a` when absent.
+Each row is one run. `ACCEPTANCE` is the latest [verification](acceptance.md) step, or `n/a` when none ran; `--id` prints the checks and the review. `ATTEMPT` is the retry attempt (`0` for a first attempt). `TOKENS` is `tokens.total_tokens` for that run. `DURATION` renders as seconds once it reaches 1000 ms, otherwise milliseconds; an unknown duration shows `n/a`. `SESSION` is the `thread_id-turn_id` session id, compacted to `first6...last5` past 14 characters, or `n/a` when absent.
 
 ### Single run (`--id`)
 
@@ -138,7 +138,7 @@ One row per issue with at least one run whose retry attempt exceeds `0`. `ATTEMP
 | `503` | Error `Observability API unavailable` (snapshot could not be taken). |
 | other | Error `Unexpected response status N`. |
 
-The outcomes you will see are `running`, `success`, `failed`, and `stalled`. `canceled` is defined in the run-outcome vocabulary and appears in the summary line, but the runtime never records it, so its count stays `0`.
+The outcomes are `running`, `success`, `failed`, `stalled`, `canceled` (the issue was moved, blocked or rerouted while the run was live), and `exhausted` (the retry budget or the acceptance rounds ran out).
 
 ## See also
 

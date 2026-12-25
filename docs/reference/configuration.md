@@ -298,8 +298,28 @@ Run-loop and concurrency settings, independent of which executor runs. See [agen
 | `agent.max_concurrent_agents` | integer | `10` | Global cap on concurrent agent runs. |
 | `agent.max_turns` | integer | `20` | Per-run limit applied separately to autonomous turns and accepted human steering turns. |
 | `agent.max_retry_backoff_ms` | integer | `300000` | Ceiling on retry backoff. |
+| `agent.max_retry_attempts` | integer (non-negative) | `3` | Retries after the initial run; `0` disables retries. |
 | `agent.ensemble_size` | integer | `1` | Parallel attempts per issue. Above 1 enables ensemble mode. See [context-ensembles](../features/context-ensembles.md). |
 | `agent.skills` | string[] | `[]` | Agent skills mounted for every run. See [skills](../agents/skills.md). |
+
+## `acceptance`
+
+Verification of finished work. Absent by default, which leaves closing issues to the agent. See [acceptance](../features/acceptance.md).
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `acceptance.state` | string | (required) | Handoff state that starts verification. Added to `tracker.active_states`. |
+| `acceptance.accepted_state` | string | (required) | State Lorenz moves accepted work to. Must not be an active state. |
+| `acceptance.rework_state` | string | `In Progress` or the first other active state | Active state a rejected issue returns to. |
+| `acceptance.max_rounds` | integer (positive) | `3` | Verification rounds per run before the issue is parked. |
+| `acceptance.checks[].run` | string | (required) | Shell command run in the workspace. Exit code `0` passes. |
+| `acceptance.checks[].name` | string | first line of `run` | Label used in evidence. |
+| `acceptance.checks[].timeout_ms` | integer (positive) | `600000` | Per-check timeout. A timeout is a failure. |
+| `acceptance.review` | record or empty | (none) | Enables the independent review. An empty value uses the defaults. |
+| `acceptance.review.agent` | string | the issue's agent kind | `agents.<kind>` record that reviews. |
+| `acceptance.review.instructions` | string | (none) | Extra guidance for the reviewer. |
+
+At least one check or a review is required. `workspace.isolation: none` and `agent.ensemble_size` above `1` are rejected.
 
 ## `agents`
 

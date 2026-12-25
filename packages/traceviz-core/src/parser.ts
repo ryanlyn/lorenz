@@ -1,5 +1,10 @@
 import type { ToolCallContent } from "@agentclientprotocol/sdk";
-import { isRecord, redactDiagnosticValue, type TraceEvent } from "@lorenz/domain";
+import {
+  acceptanceSummary,
+  isRecord,
+  redactDiagnosticValue,
+  type TraceEvent,
+} from "@lorenz/domain";
 
 import type { DisplayEvent, ToolCallDisplayEvent, TokenUsage } from "./models/display-events.js";
 
@@ -133,6 +138,7 @@ function sortDisplayEventsChronologically(events: DisplayEvent[]): DisplayEvent[
 export function parseTraceLines(lines: string[]): DisplayEvent[] {
   const events: DisplayEvent[] = [];
   const pendingToolCalls = new Map<string, PendingToolCall>();
+  let lastAcceptance = "";
   const turnStartedRecords: TurnStartedRecord[] = [];
   let turnIndex = 0;
   let pendingText: { kind: "thought" | "message"; text: string; timestamp: string } | null = null;
@@ -342,6 +348,16 @@ export function parseTraceLines(lines: string[]): DisplayEvent[] {
           text: formatHookExecutionMessage(raw.message),
           timestamp: ts,
         });
+        break;
+      }
+
+      case "acceptance": {
+        flushPendingText();
+        // Progress repeats while a long check runs; only news belongs on the timeline.
+        const text = raw.message ? acceptanceSummary(raw.message) : "";
+        if (text === lastAcceptance) break;
+        lastAcceptance = text;
+        events.push({ kind: "notification", text, timestamp: ts });
         break;
       }
 

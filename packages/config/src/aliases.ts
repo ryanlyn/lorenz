@@ -44,10 +44,17 @@ export const hooksAliases = {
   before_remove: "beforeRemove",
   timeout_ms: "timeoutMs",
 };
+const acceptanceAliases = {
+  accepted_state: "acceptedState",
+  rework_state: "reworkState",
+  max_rounds: "maxRounds",
+};
+const acceptanceCheckAliases = { timeout_ms: "timeoutMs" };
 const agentAliases = {
   max_concurrent_agents: "maxConcurrentAgents",
   max_turns: "maxTurns",
   max_retry_backoff_ms: "maxRetryBackoffMs",
+  max_retry_attempts: "maxRetryAttempts",
   ensemble_size: "ensembleSize",
 };
 const agentsAliases = {
@@ -89,6 +96,12 @@ export function normalizeWorkflowConfig(value: unknown): unknown {
   normalizeNested(normalized, "workspace", workspaceAliases);
   normalizeNested(normalized, "worker", workerAliases);
   normalizeNested(normalized, "hooks", hooksAliases);
+  normalizeNested(normalized, "acceptance", acceptanceAliases);
+  if (isPlainRecord(normalized.acceptance) && Array.isArray(normalized.acceptance.checks)) {
+    normalized.acceptance.checks = normalized.acceptance.checks.map((check: unknown) =>
+      isPlainRecord(check) ? normalizeAliases(check, acceptanceCheckAliases) : check,
+    );
+  }
   normalizeNested(normalized, "agent", agentAliases);
   normalizeNested(normalized, "agents", agentsAliases);
   normalizeNested(normalized, "codex", codexAliases);

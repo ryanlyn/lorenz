@@ -259,12 +259,43 @@ const hooksRawSchema = z
     timeoutMs: coercedTimeoutMs.optional(),
   })
   .strict();
+const nonBlankString = z.string().refine((value) => value.trim() !== "", {
+  message: "must not be blank",
+});
+const acceptanceRawSchema = z
+  .object({
+    state: nonBlankString,
+    acceptedState: nonBlankString,
+    reworkState: nonBlankString.optional(),
+    maxRounds: coercedPositiveCount.optional(),
+    checks: z
+      .array(
+        z
+          .object({
+            name: nonBlankString.optional(),
+            run: nonBlankString,
+            timeoutMs: coercedTimeoutMs.optional(),
+          })
+          .strict(),
+      )
+      .optional(),
+    review: z
+      .object({
+        agent: nonBlankString.optional(),
+        instructions: z.string().optional(),
+      })
+      .strict()
+      // A bare `review:` key asks for a review with every default.
+      .nullish(),
+  })
+  .strict();
 const agentRawSchema = z
   .object({
     kind: z.string().optional(),
     maxConcurrentAgents: coercedConcurrency.optional(),
     maxTurns: coercedMaxTurns.optional(),
     maxRetryBackoffMs: coercedTimeoutMs.optional(),
+    maxRetryAttempts: coercedNonNegativeCount.optional(),
     ensembleSize: coercedEnsembleSize.optional(),
     skills: skillSourceListSchema.optional(),
   })
@@ -359,6 +390,7 @@ export const workflowConfigSchema = z.preprocess(
       worker: workerRawSchema.optional(),
       workers: workersRawSchema.optional(),
       hooks: hooksRawSchema.optional(),
+      acceptance: acceptanceRawSchema.optional(),
       agent: agentRawSchema.optional(),
       agents: agentsRawSchema.optional(),
       codex: codexRawSchema.optional(),
@@ -464,6 +496,7 @@ export type TrackersRaw = z.infer<typeof trackersRawSchema>;
 export type TrackerRecordRaw = z.infer<typeof trackerRecordSchema>;
 export type DispatchRaw = NonNullable<TrackerRecordRaw["dispatch"]>;
 export type HooksRaw = z.infer<typeof hooksRawSchema>;
+export type AcceptanceRaw = z.infer<typeof acceptanceRawSchema>;
 export type AgentRaw = z.infer<typeof agentRawSchema>;
 export type AgentsRaw = z.infer<typeof agentsRawSchema>;
 export type ToolsRaw = z.infer<typeof toolsRawSchema>;

@@ -49,6 +49,10 @@ const DEFAULT_SELECT = ["id", "identifier", "title", "state", "stateType", "labe
 export const jiraToolProvider: ToolProvider = {
   name: JIRA_TOOL_PACK_NAME,
   toolSpecs: () => jiraToolSpecs(),
+  requestedState: (name, input) =>
+    name === "jira_update_status" && isRecord(input) && typeof input.status === "string"
+      ? input.status
+      : null,
   executeTool: async (name, input, context) =>
     executeJiraTool(name, input, context.settings, context.fetchImpl),
 };

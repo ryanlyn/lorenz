@@ -112,11 +112,15 @@ export class JiraClient implements RuntimeTrackerClient {
       `/rest/api/3/issue/${encodeURIComponent(issueIdOrKey)}/transitions`,
       { method: "GET" },
     );
-    const transition = (transitions.transitions ?? []).find(
-      (candidate) =>
-        typeof candidate.name === "string" &&
-        candidate.name.trim().toLowerCase() === status.trim().toLowerCase(),
-    );
+    // Transitions are named for the action ("Resolve") as often as for the status they lead to
+    // ("Done"), so accept either. An exact name wins to keep existing configurations stable.
+    const wanted = status.trim().toLowerCase();
+    const matches = (name: unknown): boolean =>
+      typeof name === "string" && name.trim().toLowerCase() === wanted;
+    const available = transitions.transitions ?? [];
+    const transition =
+      available.find((candidate) => matches(candidate.name)) ??
+      available.find((candidate) => isRecord(candidate.to) && matches(candidate.to.name));
     const transitionId = stringField(transition, "id");
     if (!transitionId) throw new Error(`jira transition not found for status: ${status}`);
 
@@ -125,6 +129,14 @@ export class JiraClient implements RuntimeTrackerClient {
       body: JSON.stringify({ transition: { id: transitionId } }),
     });
     return this.readIssue(issueIdOrKey);
+  }
+
+  async transitionIssue(issueId: string, state: string): Promise<void> {
+    await this.updateIssueStatus(issueId, state);
+  }
+
+  async commentIssue(issueId: string, body: string): Promise<void> {
+    await this.addComment(issueId, body);
   }
 
   async addComment(issueIdOrKey: string, body: string): Promise<TrackerComment> {
@@ -407,6 +419,14 @@ export class JiraMcpClient implements RuntimeTrackerClient {
       }
     }
     throw new Error(`jira-mcp update comment failed: ${failures.join("; ")}`);
+  }
+
+  async transitionIssue(issueId: string, state: string): Promise<void> {
+    await this.updateIssueStatus(issueId, state);
+  }
+
+  async commentIssue(issueId: string, body: string): Promise<void> {
+    await this.addComment(issueId, body);
   }
 
   async addComment(issueIdOrKey: string, body: string): Promise<TrackerComment | void> {

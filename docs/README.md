@@ -1,6 +1,6 @@
 # Lorenz docs
 
-Lorenz is a control plane that turns tracker issues into coding-agent runs. It watches a tracker (Linear, Jira, a local board, Slack) for issues in active states, prepares an isolated workspace for each one, renders a prompt, and runs Codex or Claude over the Agent Client Protocol until the issue reaches a terminal state. Lorenz derives from [OpenAI's Symphony](https://github.com/openai/symphony). 
+Lorenz is a control plane that turns tracker issues into coding-agent runs. It watches a tracker (Linear, Jira, a local board, Slack) for issues in active states, prepares an isolated workspace for each one, renders a prompt, and runs Codex or Claude over the Agent Client Protocol until the issue reaches a terminal state. It can also [verify the result](features/acceptance.md) before the issue closes. Lorenz derives from [OpenAI's Symphony](https://github.com/openai/symphony). 
 
 ## Start here
 
@@ -43,7 +43,7 @@ Pick the path that matches what you came to do.
 1. [How it works](how-it-works.md)
 2. [Architecture](architecture.md)
 3. [Security](security.md)
-4. [Roadmap](roadmap/index.md)
+4. [Direction](roadmap/index.md)
 
 ## The docs tree
 
@@ -90,6 +90,7 @@ Pick the path that matches what you came to do.
 ### Features
 
 - [Overview](features/index.md) - capabilities you turn on in `WORKFLOW.md`
+- [Acceptance](features/acceptance.md) - verifying finished work before an issue closes
 - [Context ensembles](features/context-ensembles.md) - parallel attempts at one issue
 - [Dispatch routing](features/dispatch-routing.md) - sharding work with route labels
 - [Run history](features/run-history.md) - the `lorenz runs` post-mortem record
@@ -117,9 +118,9 @@ Pick the path that matches what you came to do.
 - [Spec](reference/spec.md) - implementation-neutral contract for the service
 - [Glossary](reference/glossary.md) - the vocabulary defined once
 
-### Roadmap
+### Direction
 
-- [Roadmap](roadmap/index.md) - what is unwired, reserved, or future work
+- [Direction](roadmap/index.md) - what Lorenz is for, and what it leaves to other tools
 
 ## Notes
 

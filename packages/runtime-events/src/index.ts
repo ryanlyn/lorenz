@@ -1,9 +1,21 @@
 import { AGENT_UPDATE_TYPES } from "@lorenz/domain";
-import type { AgentKind, AgentUpdateType, DispatchBlockEntry, UsageTotals } from "@lorenz/domain";
+import type {
+  AcceptanceReport,
+  AgentKind,
+  AgentUpdateType,
+  DispatchBlockEntry,
+  UsageTotals,
+} from "@lorenz/domain";
 
 export type RuntimeAppStatus = "starting" | "idle" | "polling" | "running" | "stopping" | "error";
 export type RuntimePollStatus = "idle" | "checking" | "error";
-export const RUNTIME_RUN_OUTCOMES = ["success", "failed", "stalled", "canceled"] as const;
+export const RUNTIME_RUN_OUTCOMES = [
+  "success",
+  "failed",
+  "stalled",
+  "canceled",
+  "exhausted",
+] as const;
 export type RuntimeRunOutcome = (typeof RUNTIME_RUN_OUTCOMES)[number];
 export type RuntimeRunLastEvent = AgentUpdateType | "agent_stalled";
 export const RUNTIME_EVENT_TYPES = [
@@ -19,6 +31,8 @@ export const RUNTIME_EVENT_TYPES = [
   "dispatch_refresh_failed",
   "run_completed",
   "run_failed",
+  "run_exhausted",
+  "run_rearmed",
   "workflow_reloaded",
   "workflow_reload_failed",
   "reconcile_refresh_failed",
@@ -66,6 +80,8 @@ export interface RuntimeRunHistoryEntry {
   lastMessage?: unknown;
   lastEventAt?: string | null | undefined;
   retryAttempt?: number | null | undefined;
+  /** Evidence from the run's last acceptance round, when the workflow configures acceptance. */
+  acceptance?: AcceptanceReport | null | undefined;
 }
 
 export interface RuntimeRunningEntry {
@@ -90,6 +106,7 @@ export interface RuntimeRunningEntry {
   workspacePath?: string | null | undefined;
   usageTotals: UsageTotals;
   retryAttempt?: number | null | undefined;
+  acceptance?: AcceptanceReport | null | undefined;
 }
 
 export interface RuntimeRetryEntry {
@@ -101,6 +118,19 @@ export interface RuntimeRetryEntry {
   monotonicDeadlineMs: number;
   error?: string | undefined;
   slotIndex?: number | undefined;
+  workerHost?: string | null | undefined;
+  workspacePath?: string | null | undefined;
+}
+
+export interface RuntimeExhaustedEntry {
+  issueId: string;
+  issueIdentifier: string;
+  issueUrl?: string | null | undefined;
+  slotIndex: number;
+  attempts: number;
+  maxRetryAttempts: number;
+  exhaustedAtIso: string;
+  error?: string | undefined;
   workerHost?: string | null | undefined;
   workspacePath?: string | null | undefined;
 }
@@ -168,6 +198,8 @@ export interface RuntimeSnapshot {
   /** In-acquire (reserved) slots; additive, absent from snapshots predating the lane. */
   reserving?: RuntimeReservingEntry[];
   retrying: RuntimeRetryEntry[];
+  /** Terminal retry-budget exhaustion; absent from snapshots predating this lane. */
+  exhausted?: RuntimeExhaustedEntry[] | undefined;
   blocked: RuntimeBlockedEntry[];
   runHistory: RuntimeRunHistoryEntry[];
   usageTotals: UsageTotals;

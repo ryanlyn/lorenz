@@ -4,9 +4,10 @@ What Lorenz trusts, what it isolates, and what it leaves to you. This page is fo
 
 ## The trust boundary
 
-The orchestrator is a scheduler and tracker reader, not a policy sandbox. Three things execute with the same authority as the daemon process.
+The orchestrator is a scheduler and tracker reader, not a policy sandbox. Four things execute with the same authority as the daemon process.
 
 - **Workflow hooks.** The four lifecycle hooks (`after_create`, `before_run`, `after_run`, `before_remove`) in [`WORKFLOW.md`](workflows.md) run as arbitrary shell through `bash -lc` (a login shell) with the workspace as the working directory. The SPEC states it plainly: hooks are fully trusted configuration. Anyone who can edit `WORKFLOW.md` can run code on the host.
+- **Acceptance checks.** Commands in `acceptance.checks` run as shell in the workspace, on the host that holds it. They are trusted configuration, but they usually execute code the agent wrote, so they carry the same risk as the agent.
 - **The coding agent.** The agent (Codex or Claude) runs commands and edits files inside the workspace. Lorenz auto-approves its permission requests by default (see [Approval gating](#approval-gating-what-lorenz-does-not-do) below).
 - **Out-of-tree worker drivers.** When `worker.worker_pool.driver` names a module specifier instead of a built-in kind, Lorenz dynamic-imports that module into the daemon process at startup or reload. This is the same trust boundary as hooks: arbitrary code in the daemon, not a plugin sandbox.
 
@@ -91,6 +92,10 @@ The SPEC lists "mandating strong sandbox controls beyond what the coding agent a
 - **No per-issue eligibility filter beyond dispatch routing.** Lorenz dispatches on tracker state and labels. It does not vet whether an issue's content is trusted before the agent reads it.
 
 The SPEC frames harness hardening as part of the core safety model, not an afterthought, and points to deployment-specific controls Lorenz does not ship: OS/container/VM isolation, network restrictions, separate credentials, and tracker-source filtering. Those are yours to add.
+
+## What acceptance does not enforce
+
+[Acceptance](features/acceptance.md) makes Lorenz the one that closes an issue, and the mounted tracker tools refuse to move an issue to the accepted state. That guards against an agent finishing early by mistake. It does not contain a hostile agent: `linear_graphql` can issue any mutation the key allows, and an agent with shell access can use any tracker credential it finds or edit a local board directly. Give agents credentials that cannot close issues if you need that boundary enforced.
 
 ## Hardening checklist
 

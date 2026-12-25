@@ -1012,3 +1012,24 @@ function headerRecord(headers: HeadersInit | undefined): Record<string, string> 
   if (Array.isArray(headers)) return Object.fromEntries(headers);
   return headers;
 }
+
+test("Jira transitions match the target status when the transition is named for the action", async () => {
+  const calls: FetchCall[] = [];
+  const client = new JiraClient(jiraSettings(), {
+    fetchImpl: fetchSequence(
+      calls,
+      jsonResponse({
+        transitions: [
+          { id: "11", name: "Reopen", to: { name: "Todo" } },
+          { id: "41", name: "Resolve", to: { name: "Done" } },
+        ],
+      }),
+      jsonResponse(null, 204),
+      jsonResponse(jiraIssue({ statusName: "Done", statusCategory: "done" })),
+    ),
+  });
+
+  await client.transitionIssue("ENG-1", "Done");
+
+  assert.deepEqual(calls[1]?.body, { transition: { id: "41" } });
+});

@@ -89,7 +89,7 @@ The base URL precedence is `--url` (trailing slash trimmed), then `--port` when 
 | Flag | Effect |
 | --- | --- |
 | `--issue <id>` | Filter to one issue (identifier or id) |
-| `--failed` | Only `failed` or `stalled` outcomes |
+| `--failed` | Only `failed`, `stalled`, or `exhausted` outcomes |
 | `--cost` | Cost view (from token totals; dollar fields are `null`) |
 | `--retries` | Retry view |
 | `--id <runId>` | One run by id |

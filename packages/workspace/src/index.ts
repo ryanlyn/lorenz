@@ -541,6 +541,87 @@ export async function runHook(
   });
 }
 
+export interface WorkspaceCommandOptions {
+  timeoutMs: number;
+  workerHost?: string | null | undefined;
+  abortSignal?: AbortSignal | undefined;
+  /** Makes `{{ issue.* }}` available to the command, shell-escaped as in hooks. */
+  issue?: Issue | undefined;
+}
+
+export interface WorkspaceCommandResult {
+  /** `null` when the command was killed at its timeout. */
+  exitCode: number | null;
+  /** Interleaved stdout and stderr; empty on timeout. */
+  output: string;
+}
+
+/** Exit status ssh reserves for its own failures, as opposed to the remote command's. */
+const sshTransportFailureStatus = 255;
+
+/**
+ * Run a command in a workspace and report how it ended.
+ *
+ * Unlike {@link runHook}, a non-zero exit or a timeout is an answer rather than an error. This
+ * rejects only when the command could not be run at all, so a caller never mistakes a broken
+ * worker connection for a failing command.
+ */
+export async function runWorkspaceCommand(
+  command: string,
+  cwd: string,
+  options: WorkspaceCommandOptions,
+): Promise<WorkspaceCommandResult> {
+  const { timeoutMs, workerHost, abortSignal } = options;
+  const rendered = await renderHookCommand(command, { issue: options.issue });
+  if (abortSignal?.aborted) throw new Error("workspace command canceled");
+
+  if (workerHost) {
+    try {
+      const result = await runSsh(
+        workerHost,
+        `cd ${shellEscape(cwd)} && bash -lc ${shellEscape(rendered)}`,
+        { timeoutMs, stderrToStdout: true, abortSignal },
+      );
+      if (result.status === sshTransportFailureStatus) {
+        throw new Error(`ssh_connection_failed: ${workerHost} ${result.stdout.trim()}`);
+      }
+      return { exitCode: result.status, output: result.stdout };
+    } catch (error) {
+      if (errorMessage(error).startsWith("ssh_timeout:")) return { exitCode: null, output: "" };
+      throw error;
+    }
+  }
+
+  const timedOut = new Error("workspace command timed out");
+  const subprocess = execa("bash", ["-lc", rendered], {
+    cwd,
+    all: true,
+    reject: false,
+    stdin: "ignore",
+    detached: true,
+  });
+  try {
+    const result = await superviseChild({
+      completion: subprocess,
+      termination: processGroupTerminationAdapter(subprocess.pid),
+      timeout: { afterMs: timeoutMs, error: () => timedOut },
+      ...(abortSignal && {
+        cancellation: {
+          signal: abortSignal,
+          error: () => new Error("workspace command canceled"),
+        },
+      }),
+    });
+    return {
+      exitCode: typeof result.exitCode === "number" ? result.exitCode : null,
+      output: result.all ?? "",
+    };
+  } catch (error) {
+    if (error === timedOut) return { exitCode: null, output: "" };
+    throw error;
+  }
+}
+
 export function ensureInsideRoot(target: string, root: string): void {
   const relative = path.relative(root, target);
   if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) return;

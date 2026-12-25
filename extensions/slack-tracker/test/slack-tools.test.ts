@@ -6,6 +6,7 @@ import { parseSlackConfig } from "./helpers.js";
 import {
   executeSlackTool,
   InMemorySlackTransport,
+  SlackTrackerClient,
   slackToolSpecs,
   TRACKING_METADATA_EVENT,
   WORKPAD_METADATA_EVENT,
@@ -845,4 +846,21 @@ test("slack_query includes bot-marked reply-tracked threads with thread state", 
     { issueId: "C1:1.1", title: "mention-tracked", state: "Todo" },
     { issueId: "C1:2.1", title: "please handle #infra", state: "In Progress" },
   ]);
+});
+
+test("the Slack client moves and comments on tracked issues for the acceptance gate", async () => {
+  const transport = new InMemorySlackTransport(
+    { C1: [{ ts: "1.1", text: "<@U1> do the thing", user: "U_HUMAN", reactions: [] }] },
+    { botUserId: "U1" },
+  );
+  const client = new SlackTrackerClient(settings(), transport);
+
+  await client.commentIssue("C1:1.1", "Lorenz acceptance: passed");
+  await client.transitionIssue("C1:1.1", "Done");
+
+  assert.ok(transport.replies.some((reply) => reply.body === "Lorenz acceptance: passed"));
+  assert.equal((await client.fetchIssuesByIds(["C1:1.1"]))[0]?.state, "Done");
+  await assert.rejects(() => client.transitionIssue("C1:1.1", "Shipped"), /unknown status/);
+  await assert.rejects(() => client.transitionIssue("nonsense", "Done"), /invalid Slack issue id/);
+  await assert.rejects(() => client.commentIssue("C9:1.1", "x"), /not a configured/);
 });

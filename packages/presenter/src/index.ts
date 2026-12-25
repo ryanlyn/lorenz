@@ -6,10 +6,12 @@ import type {
 } from "@lorenz/runtime-events";
 import { humanizeAgentMessage } from "@lorenz/humanize";
 import {
+  acceptanceSummary,
   dispatchBlockReasonLabel,
   durationMs,
   redactDiagnosticText,
   redactDiagnosticValue,
+  type AcceptanceReport,
   type UsageTotals,
 } from "@lorenz/domain";
 
@@ -18,6 +20,7 @@ import {
   issuePayloadSchema,
   opsStatePayloadSchema,
   runsResultPayloadSchema,
+  type AcceptancePayload,
   type ClaimStorePayload,
   type DaemonPayload,
   type IssuePayload,
@@ -44,6 +47,7 @@ export function statePayload(snapshot: RuntimeSnapshot, generatedAt = nowIso()):
     counts: {
       running: snapshot.running.length,
       retrying: snapshot.retrying.length,
+      exhausted: snapshot.exhausted?.length ?? 0,
       blocked: snapshot.blocked.length,
     },
     blocked_by_reason: blockedByReasonPayload(snapshot.blocked),
@@ -57,6 +61,13 @@ export function statePayload(snapshot: RuntimeSnapshot, generatedAt = nowIso()):
       error: entry.error === undefined ? null : redactDiagnosticText(entry.error),
       worker_host: entry.workerHost ?? null,
       workspace_path: entry.workspacePath ?? null,
+    })),
+    exhausted: (snapshot.exhausted ?? []).map((entry) => ({
+      issue_id: entry.issueId,
+      issue_identifier: entry.issueIdentifier,
+      issue_url: entry.issueUrl ?? null,
+      slot_index: entry.slotIndex,
+      ...exhaustionDetailsPayload(entry),
     })),
     blocked: snapshot.blocked.map(blockedEntryPayload),
     usage_totals: usagePayload(snapshot.usageTotals),
@@ -107,18 +118,20 @@ export function issuePayload(
 ): { status: "ok"; payload: IssuePayload } | { status: "issue_not_found" } {
   const running = snapshot.running.find((entry) => entry.issueIdentifier === issueIdentifier);
   const retry = snapshot.retrying.find((entry) => entry.issueIdentifier === issueIdentifier);
-  if (!running && !retry) return { status: "issue_not_found" };
-  const currentRetryAttempt = issueCurrentRetryAttempt(running, retry);
+  const exhausted = snapshot.exhausted?.find((entry) => entry.issueIdentifier === issueIdentifier);
+  if (!running && !retry && !exhausted) return { status: "issue_not_found" };
+  const currentRetryAttempt = issueCurrentRetryAttempt(running, retry, exhausted);
+  const lastError = retry?.error ?? exhausted?.error;
 
   return {
     status: "ok",
     payload: issuePayloadSchema.parse({
       issue_identifier: issueIdentifier,
-      issue_id: running?.issueId ?? retry?.issueId ?? null,
-      status: running ? "running" : "retrying",
+      issue_id: running?.issueId ?? retry?.issueId ?? exhausted?.issueId ?? null,
+      status: running ? "running" : retry ? "retrying" : "exhausted",
       workspace: {
-        path: running?.workspacePath ?? retry?.workspacePath ?? null,
-        host: running?.workerHost ?? retry?.workerHost ?? null,
+        path: running?.workspacePath ?? retry?.workspacePath ?? exhausted?.workspacePath ?? null,
+        host: running?.workerHost ?? retry?.workerHost ?? exhausted?.workerHost ?? null,
       },
       attempts: {
         restart_count: Math.max(currentRetryAttempt - 1, 0),
@@ -134,6 +147,7 @@ export function issuePayload(
             workspace_path: retry.workspacePath ?? null,
           }
         : null,
+      exhausted: exhausted ? exhaustionDetailsPayload(exhausted) : null,
       logs: { codex_session_logs: [] },
       recent_events: running?.lastEventAt
         ? [
@@ -144,7 +158,7 @@ export function issuePayload(
             },
           ]
         : [],
-      last_error: retry?.error === undefined ? null : redactDiagnosticText(retry.error),
+      last_error: lastError === undefined ? null : redactDiagnosticText(lastError),
       tracked: {},
     }),
   };
@@ -153,8 +167,20 @@ export function issuePayload(
 function issueCurrentRetryAttempt(
   running: RuntimeRunningEntry | undefined,
   retry: RuntimeSnapshot["retrying"][number] | undefined,
+  exhausted: NonNullable<RuntimeSnapshot["exhausted"]>[number] | undefined,
 ): number {
-  return running?.retryAttempt ?? retry?.attempt ?? 0;
+  return running?.retryAttempt ?? retry?.attempt ?? Math.max((exhausted?.attempts ?? 1) - 1, 0);
+}
+
+function exhaustionDetailsPayload(entry: NonNullable<RuntimeSnapshot["exhausted"]>[number]) {
+  return {
+    attempts: entry.attempts,
+    max_retry_attempts: entry.maxRetryAttempts,
+    exhausted_at: entry.exhaustedAtIso,
+    error: entry.error === undefined ? null : redactDiagnosticText(entry.error),
+    worker_host: entry.workerHost ?? null,
+    workspace_path: entry.workspacePath ?? null,
+  };
 }
 
 export function runsPayload(
@@ -238,8 +264,9 @@ function runningRunPayload(entry: RuntimeRunningEntry, logFile: string | null): 
     usage_totals: usagePayload(usage),
     turn_count: entry.turnCount,
     failure_reason: null,
+    acceptance: acceptancePayload(entry.acceptance),
     last_event: entry.lastEvent ?? null,
-    last_message: summarizeMessage(entry.lastMessage),
+    last_message: lastMessagePayload(entry),
     last_event_at: entry.lastEventAt ?? null,
     started_at: entry.startedAt,
     ended_at: null,
@@ -280,8 +307,9 @@ function historyRunPayload(entry: RuntimeRunHistoryEntry, logFile: string | null
     usage_totals: usagePayload(usage),
     turn_count: entry.turnCount,
     failure_reason: entry.error === undefined ? null : redactDiagnosticText(entry.error),
+    acceptance: acceptancePayload(entry.acceptance),
     last_event: entry.lastEvent ?? null,
-    last_message: summarizeMessage(entry.lastMessage),
+    last_message: lastMessagePayload(entry),
     last_event_at: entry.lastEventAt ?? null,
     started_at: entry.startedAt,
     ended_at: entry.endedAt,
@@ -295,6 +323,44 @@ function historyRunPayload(entry: RuntimeRunHistoryEntry, logFile: string | null
       entry.issueIdentifier,
     ),
   };
+}
+
+function acceptancePayload(report: AcceptanceReport | null | undefined): AcceptancePayload | null {
+  if (!report) return null;
+  const { review } = report;
+  return {
+    phase: report.phase,
+    round: report.round,
+    max_rounds: report.maxRounds,
+    summary: acceptanceSummary(report),
+    revision: report.revision,
+    dirty: report.dirty,
+    checks: report.checks.map((check) => ({
+      name: check.name,
+      passed: check.passed,
+      exit_code: check.exitCode,
+      duration_ms: check.durationMs,
+      output: check.output,
+    })),
+    review: review && {
+      agent_kind: review.agentKind,
+      verdict: review.verdict,
+      summary: review.summary,
+      findings: review.findings,
+    },
+  };
+}
+
+/** The last message as one line; acceptance evidence already has a purpose-built one. */
+function lastMessagePayload(entry: {
+  lastEvent?: string | null | undefined;
+  lastMessage?: unknown;
+  acceptance?: AcceptanceReport | null | undefined;
+}): string | null {
+  if (entry.lastEvent === "acceptance" && entry.acceptance) {
+    return acceptanceSummary(entry.acceptance);
+  }
+  return summarizeMessage(entry.lastMessage);
 }
 
 function blockedEntryPayload(entry: RuntimeSnapshot["blocked"][number]) {
@@ -325,7 +391,7 @@ function runningEntryPayload(entry: RuntimeRunningEntry) {
     executor_pid: entry.executorPid ?? null,
     usage_totals: usagePayload(entry.usageTotals),
     last_event: entry.lastEvent ?? null,
-    last_message: summarizeMessage(entry.lastMessage),
+    last_message: lastMessagePayload(entry),
     started_at: entry.startedAt,
     last_event_at: entry.lastEventAt ?? null,
     tokens: tokenPayload(entry.usageTotals),
@@ -347,7 +413,7 @@ function runningIssuePayload(entry: RuntimeRunningEntry) {
     state: entry.state,
     started_at: entry.startedAt,
     last_event: entry.lastEvent ?? null,
-    last_message: summarizeMessage(entry.lastMessage),
+    last_message: lastMessagePayload(entry),
     last_event_at: entry.lastEventAt ?? null,
     tokens: tokenPayload(entry.usageTotals),
   };
@@ -360,7 +426,9 @@ function filterRuns(runs: RunPayload[], params: PresenterParams): RunPayload[] {
     filtered = filtered.filter((run) => run.issue_identifier === issue || run.issue_id === issue);
   }
   if (truthyParam(params.failed)) {
-    filtered = filtered.filter((run) => run.outcome === "failed" || run.outcome === "stalled");
+    filtered = filtered.filter(
+      (run) => run.outcome === "failed" || run.outcome === "stalled" || run.outcome === "exhausted",
+    );
   }
   return filtered;
 }
@@ -373,6 +441,7 @@ function runsSummaryPayload(runs: RunPayload[]) {
     failed: runs.filter((run) => run.outcome === "failed").length,
     stalled: runs.filter((run) => run.outcome === "stalled").length,
     canceled: runs.filter((run) => run.outcome === "canceled").length,
+    exhausted: runs.filter((run) => run.outcome === "exhausted").length,
   };
 }
 

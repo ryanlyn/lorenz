@@ -510,6 +510,8 @@ export interface AgentSettings {
   maxTurns: number;
   /** Cap (ms) on exponential retry backoff between attempts on the same issue. */
   maxRetryBackoffMs: number;
+  /** Number of retries allowed after the initial run. Zero disables retries. */
+  maxRetryAttempts: number;
   /**
    * Default number of independent parallel slots dispatched per issue.
    * Overridden per-issue by an `ensemble:<n>` label.
@@ -591,6 +593,40 @@ export interface LoggingSettings {
   logFile: string;
 }
 
+/** One deterministic acceptance check, run in the issue workspace like a lifecycle hook. */
+export interface AcceptanceCheck {
+  /** Short label used in evidence, receipts and repair prompts. */
+  name: string;
+  /** Shell command. Liquid-rendered with the issue; exit status 0 passes. */
+  run: string;
+  timeoutMs: number;
+}
+
+/** Independent review by a fresh agent session that did not write the change. */
+export interface AcceptanceReviewSettings {
+  /** Key in {@link Settings.agents}. `null` reuses the implementer's kind in a new session. */
+  agent: AgentKind | null;
+  /** Extra operator guidance appended to the built-in reviewer prompt. */
+  instructions: string | null;
+}
+
+/**
+ * Acceptance gate. When present, an agent proposes completion by moving its issue to `state`;
+ * Lorenz then verifies the work and performs the transition to `acceptedState` itself.
+ */
+export interface AcceptanceSettings {
+  /** Handoff state that requests verification. Always also one of the tracker's active states. */
+  state: string;
+  /** State Lorenz moves verified work to. Never an active state. */
+  acceptedState: string;
+  /** Active state rejected work returns to. */
+  reworkState: string;
+  /** Verification rounds per run before the issue is parked for a person. */
+  maxRounds: number;
+  checks: AcceptanceCheck[];
+  review: AcceptanceReviewSettings | null;
+}
+
 /**
  * Shell hooks that run at well-defined points in the workspace and run lifecycle.
  * Each hook executes via `bash -lc` with the workspace as cwd, locally or over SSH on a worker.
@@ -655,6 +691,8 @@ export interface Settings {
   workspace: WorkspaceSettings;
   worker: WorkerSettings;
   hooks: HooksSettings;
+  /** Verification gate between "the agent says done" and done; absent when not configured. */
+  acceptance?: AcceptanceSettings | undefined;
   agent: AgentSettings;
   /**
    * Per-kind executor configuration keyed by agent kind (the same string used as
@@ -868,6 +906,13 @@ export interface RuntimeTrackerClient {
    */
   acknowledgeIssue?(issue: Issue): Promise<boolean>;
   /**
+   * Move an issue to the named workflow state on Lorenz's own behalf. Required by the acceptance
+   * gate, which closes verified work itself; must reject when the backend refuses the transition.
+   */
+  transitionIssue?(issueId: string, state: string): Promise<void>;
+  /** Post a Markdown comment on the issue on Lorenz's own behalf (acceptance receipts). */
+  commentIssue?(issueId: string, body: string): Promise<void>;
+  /**
    * Optional push capability: open a live change stream that invokes `onChange` whenever the
    * backend signals new or updated work. A tracker can attach issue events for immediate delivery
    * to active agent sessions. Set `authorizedForSteering` only after authenticating the author and
@@ -936,7 +981,7 @@ export interface EnsembleContext {
 export interface RetryEntry {
   issueId: string;
   identifier: string;
-  /** 1-based attempt counter; bumped each time a failure retry is recorded, reset to 1 for continuation retries. */
+  /** 1-based retry counter shared by continuation and failure paths. */
   attempt: number;
   /** Monotonic clock deadline (ms) — drives timer scheduling; immune to wall-clock adjustments. */
   monotonicDeadlineMs: number;
@@ -949,6 +994,21 @@ export interface RetryEntry {
   workerHost?: string | null | undefined;
   workspacePath?: string | null | undefined;
   issueUrl?: string | null | undefined;
+}
+
+/** Durable terminal state for one issue slot whose retry budget is exhausted. */
+export interface ExhaustedEntry {
+  issueId: string;
+  identifier: string;
+  issueUrl?: string | null | undefined;
+  slotIndex: number;
+  /** Total settled runs, including the initial run. */
+  attempts: number;
+  maxRetryAttempts: number;
+  exhaustedAtIso: string;
+  error?: string | undefined;
+  workerHost?: string | null | undefined;
+  workspacePath?: string | null | undefined;
 }
 
 /**
@@ -1035,6 +1095,8 @@ export interface RunningEntry {
   lastAgentEvent?: AgentUpdateType | null | undefined;
   lastAgentMessage?: unknown;
   lastAgentTimestamp?: Date | null | undefined;
+  /** Evidence from the most recent acceptance round of this run. */
+  acceptance?: AcceptanceReport | null | undefined;
   /** Monotonic count of tool-call start notifications seen during this run. */
   toolCallCount?: number | undefined;
   /** Monotonic per-run totals, kept in sync as usage updates arrive. */
@@ -1142,6 +1204,56 @@ export interface FsWriteUpdate extends AgentUpdateBase {
   message: { path: string };
 }
 
+export interface AcceptanceCheckResult {
+  name: string;
+  passed: boolean;
+  /** `null` when the command never produced an exit status, for example on timeout. */
+  exitCode: number | null;
+  durationMs: number;
+  /** Tail of the combined output, bounded for prompts and storage. */
+  output: string;
+}
+
+export interface AcceptanceReviewResult {
+  agentKind: AgentKind;
+  verdict: "accept" | "reject";
+  summary: string;
+  findings: string[];
+}
+
+/** `checking` and `reviewing` are progress; the remaining phases conclude a round. */
+export type AcceptancePhase = "checking" | "reviewing" | "accepted" | "rejected" | "exhausted";
+
+/** Evidence for one acceptance round. Emitted as it accumulates and stored with the run. */
+export interface AcceptanceReport {
+  phase: AcceptancePhase;
+  round: number;
+  maxRounds: number;
+  checks: AcceptanceCheckResult[];
+  review: AcceptanceReviewResult | null;
+  /** Commit the evidence applies to; `null` outside a git workspace. */
+  revision: string | null;
+  /** True when the verified files, new ones included, were not all committed in {@link revision}. */
+  dirty: boolean;
+}
+
+/** One line stating where an acceptance round stands and, on failure, what failed. */
+export function acceptanceSummary(report: AcceptanceReport): string {
+  const base = `acceptance ${report.phase} (round ${report.round}/${report.maxRounds})`;
+  const failed = report.checks.filter((check) => !check.passed).map((check) => check.name);
+  if (failed.length > 0) return `${base}: failed ${failed.join(", ")}`;
+  if (report.review?.verdict === "reject") {
+    const reason = report.review.summary || report.review.findings[0] || "no reason given";
+    return `${base}: ${report.review.agentKind} rejected it: ${reason}`;
+  }
+  return base;
+}
+
+export interface AcceptanceUpdate extends AgentUpdateBase {
+  type: "acceptance";
+  message: AcceptanceReport;
+}
+
 /**
  * Single event from an agent executor: session lifecycle, turn progress, usage, errors, or raw notifications.
  * Streamed via the `onUpdate` callback and also returned in batches from {@link AgentExecutor.runTurn}.
@@ -1158,7 +1270,8 @@ export type AgentUpdate =
   | TurnFailedUpdate
   | ApprovalRequiredUpdate
   | ApprovalAutoApprovedUpdate
-  | FsWriteUpdate;
+  | FsWriteUpdate
+  | AcceptanceUpdate;
 
 // Derived from the AgentUpdate discriminated union — no separate source of truth.
 export type AgentUpdateType = AgentUpdate["type"];
@@ -1181,6 +1294,7 @@ export const AGENT_UPDATE_TYPES = [
   "process_exit",
   "fs_write",
   "hook_execution",
+  "acceptance",
   "session_notification",
 ] as const satisfies readonly AgentUpdateType[];
 
@@ -1264,6 +1378,8 @@ export interface AgentExecutor {
     workerHost?: string | null | undefined;
     issue?: Issue;
     settings: Settings;
+    /** `"none"` starts the session without Lorenz's tracker tools. Defaults to `"mounted"`. */
+    tools?: "mounted" | "none" | undefined;
     onUpdate?: (update: AgentUpdate) => void;
   }): Promise<AgentSession>;
   /**

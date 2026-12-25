@@ -151,6 +151,7 @@ function renderRun(body: Record<string, unknown>): string {
     `workspace=${stringField(run, "workspace_path") || "n/a"}`,
     `last_event=${stringField(run, "last_event") || "n/a"} at=${stringField(run, "last_event_at") || "n/a"}`,
     `failure_reason=${stringField(run, "failure_reason") || "n/a"}`,
+    ...acceptanceLines(recordField(run, "acceptance")),
     `log_file=${stringField(recordField(run, "log_hints"), "lorenz_log_file") || "n/a"}`,
   ];
   const related = arrayField(body, "related_runs");
@@ -172,6 +173,24 @@ function renderRun(body: Record<string, unknown>): string {
       }),
     ),
   ].join("\n")}\n`;
+}
+
+function acceptanceLines(acceptance: Record<string, unknown>): string[] {
+  const summary = stringField(acceptance, "summary");
+  if (!summary) return [];
+  const review = recordField(acceptance, "review");
+  return [
+    `revision=${stringField(acceptance, "revision") || "n/a"}${acceptance.dirty === true ? " (uncommitted changes)" : ""}`,
+    summary,
+    ...arrayField(acceptance, "checks").map((item) => {
+      const check = asRecord(item);
+      return `  ${check.passed === true ? "pass" : "FAIL"} ${stringField(check, "name")} ${formatDuration(numberOrNull(check, "duration_ms"))}`;
+    }),
+    ...(stringField(review, "verdict")
+      ? [`  ${stringField(review, "verdict")} by ${stringField(review, "agent_kind")}`]
+      : []),
+    ...arrayField(review, "findings").map((finding) => `    - ${String(finding)}`),
+  ];
 }
 
 function renderCost(body: Record<string, unknown>): string {
@@ -243,10 +262,21 @@ function renderRuns(body: Record<string, unknown>): string {
   return `${[
     "Run History",
     "",
-    `total=${numberField(summary, "total")} running=${numberField(summary, "running")} success=${numberField(summary, "success")} failed=${numberField(summary, "failed")} stalled=${numberField(summary, "stalled")} canceled=${numberField(summary, "canceled")}`,
+    `total=${numberField(summary, "total")} running=${numberField(summary, "running")} success=${numberField(summary, "success")} failed=${numberField(summary, "failed")} stalled=${numberField(summary, "stalled")} canceled=${numberField(summary, "canceled")} exhausted=${numberField(summary, "exhausted")}`,
     "",
     renderTable(
-      ["ID", "ISSUE", "AGENT", "OUTCOME", "ATTEMPT", "TURNS", "TOKENS", "DURATION", "SESSION"],
+      [
+        "ID",
+        "ISSUE",
+        "AGENT",
+        "OUTCOME",
+        "ACCEPTANCE",
+        "ATTEMPT",
+        "TURNS",
+        "TOKENS",
+        "DURATION",
+        "SESSION",
+      ],
       runs.map((item) => {
         const run = asRecord(item);
         return [
@@ -254,6 +284,7 @@ function renderRuns(body: Record<string, unknown>): string {
           stringField(run, "issue_identifier"),
           stringField(run, "agent_kind"),
           stringField(run, "outcome"),
+          stringField(recordField(run, "acceptance"), "phase") || "-",
           formatInteger(numberField(run, "retry_attempt")),
           formatInteger(numberField(run, "turn_count")),
           formatInteger(tokenTotal(run)),

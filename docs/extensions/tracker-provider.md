@@ -50,6 +50,8 @@ interface RuntimeTrackerClient {
   fetchIssuesByIds(ids: string[]): Promise<Issue[]>;
   fetchIssuesByStates?(states: string[]): Promise<Issue[]>;
   acknowledgeIssue?(issue: Issue): Promise<boolean>;
+  transitionIssue?(issueId: string, state: string): Promise<void>;
+  commentIssue?(issueId: string, body: string): Promise<void>;
   watch?(
     onChange: (change?: TrackerChange) => void,
   ): TrackerChangeStream | null | Promise<TrackerChangeStream | null>;
@@ -72,6 +74,10 @@ interface RuntimeTrackerClient {
 - `acknowledgeIssue(issue)` is optional. After a successful claim, the runtime starts it alongside
   agent setup so a provider can expose immediate human-visible feedback. It returns `true` when it
   wrote an acknowledgement. Failures are observable and never fail the claimed run.
+- `transitionIssue(issueId, state)` is optional, but required for [acceptance](../features/acceptance.md).
+  It moves the issue to the named state and throws if it cannot. The runtime refuses to poll when
+  acceptance is configured and this method is missing.
+- `commentIssue(issueId, body)` is optional. Acceptance uses it to post evidence on the issue.
 - `watch(onChange)` is optional. It opens a live change stream that nudges an immediate poll.
   A change can carry human-authored issue events, which the runtime forwards to active runs without
   waiting for that poll. Authenticate each event author and set `authorizedForSteering` only when

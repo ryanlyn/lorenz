@@ -6,7 +6,12 @@ import { test } from "vitest";
 import { assert, tempDir, writeExecutable } from "@lorenz/test-utils";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
-const bootstrapWorkflowFiles = ["WORKFLOW.md", "WORKFLOW.local.md", "WORKFLOW.linear.md"];
+const bootstrapWorkflowFiles = [
+  "WORKFLOW.md",
+  "WORKFLOW.local.md",
+  "WORKFLOW.linear.md",
+  "WORKFLOW.verified.md",
+];
 
 test("repository workflows use TypeScript workspace bootstrap hooks", async () => {
   for (const filename of bootstrapWorkflowFiles) {

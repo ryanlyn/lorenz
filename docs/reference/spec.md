@@ -177,6 +177,7 @@ meaning.
 | `agent.max_concurrent_agents` | `10` | Global concurrency cap. |
 | `agent.max_turns` | `20` | Per-run limit for autonomous turns and, separately, human steering turns. |
 | `agent.max_retry_backoff_ms` | `300000` | Failure backoff cap (5 minutes). |
+| `agent.max_retry_attempts` | `3` | Retries after the initial run; `0` disables retries. |
 | `agent.ensemble_size` | `1` | Default slots per issue. |
 | `agents.<kind>.executor` | `acp` | Executor selector for an agent kind. |
 | `agents.<kind>.bridge_command` | required for `acp` | The ACP bridge subprocess command. |
@@ -324,12 +325,12 @@ preserves the triggering slot index. See [features/context-ensembles](../feature
 
 ### 5.6 Retry and backoff
 
-After a clean worker exit the orchestrator always schedules a **continuation** retry: a fixed
-`1000` ms delay, attempt fixed to `1`, scheduled even when the issue is now inactive (reconciliation
-prunes it later). After a fault it schedules a **failure** retry: attempt is the prior attempt plus
-one, delay is `min(10000 * 2^(attempt - 1), agent.max_retry_backoff_ms)`. So failure attempt 1 is
-10s, 2 is 20s, 3 is 40s, capped at the configured maximum (default `300000` ms). Backoff is pure
-exponential on attempt count.
+Each settled active run advances one counter. Clean exits schedule a **continuation** retry with a
+fixed `1000` ms delay. Faults and stalls schedule a **failure** retry with delay
+`min(10000 * 2^(attempt - 1), agent.max_retry_backoff_ms)`. Failure attempt 1 is 10s, 2 is 20s,
+and 3 is 40s, capped at the configured maximum (default `300000` ms). The counter is bounded by
+`agent.max_retry_attempts`, which defaults to three retries after the initial run. Exceeding the
+budget writes durable exhaustion instead of another retry. Capacity deferrals do not consume it.
 
 There is no Retry-After or 429-driven backoff. `rate_limit` is a display-only agent-update field
 captured in `rateLimits`; it does not influence retry timing. A claim of HTTP-429 honoring would be
@@ -383,6 +384,22 @@ token mismatch, and a defensive expiry of `acquireTimeoutMs * 2 + 60000` ms swee
 reservation. Without a governing pool, `claimAsync()` mints the running entry immediately by selecting the
 least-loaded host among `worker.ssh_hosts` (honoring the per-host cap) and emits `run_started` right
 away. See [workers/worker-pool](../workers/worker-pool.md).
+
+### 5.9 Acceptance
+
+Optional, enabled by the `acceptance` section. See [features/acceptance](../features/acceptance.md).
+
+- When an issue is in `acceptance.state` after a turn, or at the start of a run, the service verifies
+  it before running another implementer turn.
+- Verification runs every configured check, then, only if all passed, one reviewer session with no
+  tracker tools. A review that alters existing files, or that yields no verdict after one reminder,
+  fails the run. It never counts as acceptance.
+- A rejection moves the issue to `acceptance.rework_state` and is delivered as the next implementer
+  turn. After `acceptance.max_rounds` rejections the claim becomes exhausted without a retry.
+- Acceptance moves the issue to `acceptance.accepted_state`. Agent tools must refuse that move.
+- If the issue leaves `acceptance.state` during verification, the result is discarded.
+- The service must refuse to dispatch when acceptance is configured and the tracker cannot
+  transition issues.
 
 ## 6. Workspace management and safety
 
@@ -477,7 +494,8 @@ coerced to integer or null; timestamps parsed as ISO-8601. On a candidate-fetch 
 and skips dispatch; on a refresh failure it keeps workers running; on a startup-cleanup failure it
 logs and continues startup.
 
-Tracker writes normally run through agent tools. A provider may additionally implement the
+Tracker writes normally run through agent tools. A provider may implement `transitionIssue` and
+`commentIssue`, which the service uses to record acceptance outcomes (Section 5.9). A provider may additionally implement the
 best-effort dispatch acknowledgement hook, which the runtime starts after a successful claim and
 alongside agent setup. Built-in providers ship as
 `extensions/{linear,jira,local,slack,discord,memory}-tracker`.
@@ -511,9 +529,8 @@ startup_workspace_cleanup_failed  retry_timer_due  retry_timer_error  refresh_er
 tracker_watch_started  tracker_watch_error  tracker_push
 ```
 
-Run-history outcomes are `success`, `failed`, `stalled`, `canceled`. The runtime records only
-`success`, `failed`, and `stalled` today; `canceled` is defined but unused, since reconciliation
-cleans up without writing a history entry. These names replace the draft's Codex-flavored event names
+Run-history outcomes are `success`, `failed`, `stalled`, `canceled`, `exhausted`. A run stopped by
+reconciliation is recorded as `success` when its issue was completed, otherwise `canceled`. These names replace the draft's Codex-flavored event names
 (`session_started`, `turn_completed`, `approval_auto_approved`, and the rest), which the runtime does
 not emit at this level.
 
@@ -612,8 +629,6 @@ These are specified but not shipped. They live in [roadmap/index](../roadmap/ind
 - **Live session replay.** Durable claim stores persist retry state and claim ownership when
   explicitly selected. Reattaching to an interrupted live agent session after a process restart is
   still future work.
-- **First-class tracker writes in the orchestrator.** State transitions and comments from the
-  orchestrator rather than only through agent tools.
 - **Additional out-of-tree worker drivers.** The worker driver interface and the worker pool are
   pluggable, but the only shipped pool driver is `docker-worker`. Other targets are possible to add,
   not present as code.

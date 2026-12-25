@@ -583,6 +583,30 @@ describe("parseTraceLines noise filtering", () => {
     });
   });
 
+  it("shows each acceptance step once, however often progress repeats", () => {
+    const line = (phase: string) =>
+      JSON.stringify({
+        type: "acceptance",
+        issueId: "id",
+        issueIdentifier: "T-1",
+        timestamp: "2026-01-01T00:00:00Z",
+        message: {
+          phase,
+          round: 1,
+          maxRounds: 3,
+          checks: [],
+          review: null,
+          revision: null,
+          dirty: false,
+        },
+      });
+
+    expect(parseTraceLines([line("checking"), line("checking"), line("accepted")])).toMatchObject([
+      { kind: "notification", text: "acceptance checking (round 1/3)" },
+      { kind: "notification", text: "acceptance accepted (round 1/3)" },
+    ]);
+  });
+
   it("does not emit unknown events for usage/session/workspace/stderr/process_exit", () => {
     const lines = [
       JSON.stringify({

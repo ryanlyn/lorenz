@@ -115,7 +115,7 @@ Returns running entries plus the run history (capped at the last 50). The respon
 | Param | Type | Effect |
 | --- | --- | --- |
 | `issue` | string | Keep runs whose `issue_identifier` or `issue_id` exactly matches |
-| `failed` | flag | Keep runs with outcome `failed` or `stalled` |
+| `failed` | flag | Keep runs with outcome `failed`, `stalled`, or `exhausted` |
 | `cost` | flag | Return the `cost` view (token totals; dollar fields are `null`) |
 | `retries` | flag | Return the `retries` view (issues with retry attempts) |
 | `id` | string | Return the `run` view for that run id |
@@ -129,14 +129,15 @@ Default (`view: "runs"`):
 {
   "generated_at": "2026-06-17T12:00:00.000Z",
   "view": "runs",
-  "summary": { "total": 3, "running": 1, "success": 2, "failed": 0, "stalled": 0, "canceled": 0 },
+  "summary": { "total": 3, "running": 1, "success": 2, "failed": 0, "stalled": 0, "canceled": 0, "exhausted": 0 },
   "runs": [ /* RunPayload[], sliced to limit */ ]
 }
 ```
 
-Each `RunPayload` carries: `id`, `issue_id`, `issue_identifier`, `issue_title`, `state`, `slot_index`, `ensemble_size`, `agent_kind`, `outcome`, `retry_attempt`, `worker_host`, `workspace_path`, `session_id`, `executor_pid`, `usage_totals`, `turn_count`, `failure_reason`, `last_event`, `last_message`, `last_event_at`, `started_at`, `ended_at`, `duration_ms`, `cost`, `tokens`, and `log_hints`.
+Each `RunPayload` carries: `id`, `issue_id`, `issue_identifier`, `issue_title`, `state`, `slot_index`, `ensemble_size`, `agent_kind`, `outcome`, `retry_attempt`, `worker_host`, `workspace_path`, `session_id`, `executor_pid`, `usage_totals`, `turn_count`, `failure_reason`, `last_event`, `last_message`, `last_event_at`, `started_at`, `ended_at`, `duration_ms`, `cost`, `tokens`, `acceptance`, and `log_hints`.
 
-- `outcome` is `running` for live entries, or one of `success`, `failed`, `stalled`, `canceled` for history.
+- `outcome` is `running` for live entries, or one of `success`, `failed`, `stalled`, `canceled`, `exhausted` for history.
+- `acceptance` is `null` until [verification](../features/acceptance.md) starts, then `{phase, round, max_rounds, summary, revision, dirty, checks, review}`. `phase` is `checking`, `reviewing`, `accepted`, `rejected`, or `exhausted`.
 - `id` for a running entry is its `runId`, falling back to `running-<issue_identifier>-<slot_index>`.
 - `cost.estimated_cost_usd` is always `null`; dollar cost is not computed. `tokens` carries the real token counts.
 - `log_hints` is `{lorenz_log_file, workspace_path, session_id, issue_identifier}`, pointing at where to find the [trace](../observability.md) and log output.

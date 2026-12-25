@@ -31,6 +31,7 @@ import {
   type TrackerRegistry,
 } from "@lorenz/tracker-sdk";
 
+import { applyAcceptance, validateAcceptance } from "./acceptance.js";
 import { hooksAliases, normalizeAliases } from "./aliases.js";
 import { warnConfigDeprecations } from "./deprecations.js";
 import { defaultAgentRecords, defaultSettings, type DefaultSettingsOptions } from "./defaults.js";
@@ -125,6 +126,7 @@ export function parseConfig(
 
   settings.hooks = parseHooks(settings.hooks, parsed.hooks ?? {});
   if (settings.workspace.isolation === "none") assertNoWorkspaceHooks(settings.hooks);
+  if (parsed.acceptance) applyAcceptance(settings, parsed.acceptance);
   settings.agent = parseAgentSettings(
     settings.agent,
     parsed.agent ?? {},
@@ -208,6 +210,7 @@ export function validateDispatchConfig(
 
   const provider = trackers.require(settings.tracker.kind);
   provider.validateDispatch?.(settings);
+  validateAcceptance(settings);
 
   if (tools && settings.toolOptions !== undefined) {
     for (const [pack, options] of Object.entries(settings.toolOptions)) {
@@ -667,6 +670,7 @@ function parseAgentSettings(
     maxConcurrentAgents: agentRaw.maxConcurrentAgents ?? defaults.maxConcurrentAgents,
     maxTurns: agentRaw.maxTurns ?? defaults.maxTurns,
     maxRetryBackoffMs: agentRaw.maxRetryBackoffMs ?? defaults.maxRetryBackoffMs,
+    maxRetryAttempts: agentRaw.maxRetryAttempts ?? defaults.maxRetryAttempts,
     ensembleSize: agentRaw.ensembleSize ?? defaults.ensembleSize,
     skills: agentRaw.skills ? skills : defaults.skills,
   };
@@ -920,6 +924,7 @@ function parsePartialAgent(raw: Partial<AgentRaw>): Partial<AgentSettings> {
   if (raw.maxConcurrentAgents !== undefined) next.maxConcurrentAgents = raw.maxConcurrentAgents;
   if (raw.maxTurns !== undefined) next.maxTurns = raw.maxTurns;
   if (raw.maxRetryBackoffMs !== undefined) next.maxRetryBackoffMs = raw.maxRetryBackoffMs;
+  if (raw.maxRetryAttempts !== undefined) next.maxRetryAttempts = raw.maxRetryAttempts;
   if (raw.ensembleSize !== undefined) next.ensembleSize = raw.ensembleSize;
   return next;
 }

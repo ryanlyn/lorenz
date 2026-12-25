@@ -48,6 +48,12 @@ export interface ToolProvider {
   validateOptions?(options: Record<string, unknown>): void;
   /** Tools this pack advertises for the given settings; may be empty. */
   toolSpecs(settings: Settings): ToolSpec[];
+  /**
+   * Workflow state a call would move an issue to, or `null` when it moves none. Lets Lorenz
+   * refuse transitions the workflow reserves for itself, so implement it for every tool that can
+   * set an issue's state.
+   */
+  requestedState?(name: string, input: unknown): string | null;
   /** Execute one of the tools declared by {@link toolSpecs}. */
   executeTool(name: string, input: unknown, context: ToolContext): Promise<ToolResult>;
 }

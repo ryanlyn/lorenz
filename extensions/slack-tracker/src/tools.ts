@@ -293,6 +293,10 @@ async function serializeWorkpadUpdate<T>(
 export const slackToolProvider: ToolProvider = {
   name: "slack",
   toolSpecs: () => slackToolSpecs(),
+  requestedState: (name, input) =>
+    name === "slack_update_status" && isRecord(input) && typeof input.status === "string"
+      ? input.status
+      : null,
   executeTool: async (name, input, context) =>
     executeSlackTool(
       name,

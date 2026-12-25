@@ -20,7 +20,8 @@ export type ClaimStoreOperation =
   | "apply_update"
   | "finish"
   | "abandon_claim"
-  | "cleanup_issue";
+  | "cleanup_issue"
+  | "clear_exhausted";
 
 export interface ClaimStoreCapabilities {
   crashRecovery: boolean;
@@ -767,6 +768,7 @@ function replaceStateContents(target: OrchestratorState, source: OrchestratorSta
   target.claimed = source.claimed;
   target.claimOwners = source.claimOwners;
   target.retryAttempts = source.retryAttempts;
+  target.exhausted = source.exhausted;
   target.completed = source.completed;
   target.usageTotals = source.usageTotals;
   target.usageDeltaBases = source.usageDeltaBases;
@@ -786,6 +788,9 @@ function cloneStateContents(source: OrchestratorState): OrchestratorState {
   state.claimOwners = new Map(source.claimOwners);
   state.retryAttempts = new Map(
     [...source.retryAttempts.entries()].map(([key, entry]) => [key, { ...entry }]),
+  );
+  state.exhausted = new Map(
+    [...source.exhausted.entries()].map(([key, entry]) => [key, { ...entry }]),
   );
   state.completed = new Set(source.completed);
   state.usageTotals = { ...source.usageTotals };

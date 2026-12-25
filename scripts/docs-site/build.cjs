@@ -21,7 +21,7 @@ const DOCS = path.join(REPO, 'docs')
 const OUT = path.resolve(REPO, process.argv[2] || '_site')
 const theme = require('./theme.cjs')
 
-const GROUPS = { '': 'Guide', trackers: 'Trackers', agents: 'Agents', workers: 'Workers', features: 'Features', extensions: 'Extensions', reference: 'Reference', roadmap: 'Roadmap' }
+const GROUPS = { '': 'Guide', trackers: 'Trackers', agents: 'Agents', workers: 'Workers', features: 'Features', extensions: 'Extensions', reference: 'Reference', roadmap: 'Direction' }
 const GROUP_ORDER = ['', 'trackers', 'agents', 'workers', 'features', 'extensions', 'reference', 'roadmap']
 const TOP_ORDER = ['README.md', 'getting-started.md', 'how-it-works.md', 'architecture.md', 'source-map.md', 'cli.md', 'workflows.md', 'dispatch.md', 'workspace.md', 'agent-orchestrator.md', 'observability.md', 'security.md', 'troubleshooting.md']
 

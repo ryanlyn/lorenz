@@ -31,6 +31,7 @@ import {
   isBotStatusMarked,
   mirrorStatusReaction,
   requireTrackedMessage,
+  updateSlackStatus,
 } from "./operations.js";
 import { slackEndpoint, slackTrackerOptions } from "./options.js";
 import { SlackSocketMode, type SlackSocketModeOptions } from "./socketMode.js";
@@ -266,6 +267,20 @@ export class SlackTrackerClient implements RuntimeTrackerClient {
 
   async fetchCandidateIssues(): Promise<Issue[]> {
     return this.fetchIssuesByStates(this.settings.tracker.activeStates);
+  }
+
+  async transitionIssue(issueId: string, state: string): Promise<void> {
+    const parts = splitIssueId(issueId);
+    if (!parts) throw new Error(`invalid Slack issue id '${issueId}'`);
+    const outcome = await updateSlackStatus(this.settings, this.transport, ...parts, state);
+    if (!outcome.ok) throw new Error(outcome.message);
+  }
+
+  async commentIssue(issueId: string, body: string): Promise<void> {
+    const parts = splitIssueId(issueId);
+    if (!parts) throw new Error(`invalid Slack issue id '${issueId}'`);
+    await requireTrackedMessage(this.settings, this.transport, ...parts);
+    await this.transport.postReply(...parts, body);
   }
 
   /** Mark a claimed request as received without moving it out of Todo before a worker is bound. */

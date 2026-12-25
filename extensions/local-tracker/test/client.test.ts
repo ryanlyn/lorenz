@@ -7,7 +7,12 @@ import { test } from "vitest";
 import { TrackerRegistry } from "@lorenz/tracker-sdk";
 import { assert } from "@lorenz/test-utils";
 
-import { BoardStore, LocalTrackerClient, localTrackerProvider } from "@lorenz/local-tracker";
+import {
+  BoardStore,
+  LocalTrackerClient,
+  localToolProvider,
+  localTrackerProvider,
+} from "@lorenz/local-tracker";
 
 // Parse config against a private registry so the local provider's aliases and option
 // validation apply without mutating the process-wide default registry.
@@ -127,4 +132,26 @@ test("LocalTrackerClient substitutes an environment variable in the path", async
     candidates.map((i) => i.title),
     ["FromVar"],
   );
+});
+
+test("LocalTrackerClient moves and comments on issues for the acceptance gate", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "board-write-"));
+  const store = new BoardStore(dir);
+  await store.create({ title: "Verify me", status: "In Review" });
+  const client = new LocalTrackerClient(parseConfig({ tracker: { kind: "local", path: dir } }, {}));
+
+  await client.commentIssue("BOARD-1", "Lorenz acceptance: passed");
+  await client.transitionIssue("BOARD-1", "Done");
+
+  const issue = await store.readContent("BOARD-1");
+  assert.equal(issue.status, "Done");
+  assert.match(JSON.stringify(issue.comments), /Lorenz acceptance: passed/);
+  await assert.rejects(() => client.transitionIssue("BOARD-9", "Done"));
+});
+
+test("the local tool pack declares which state an update requests", () => {
+  const requested = localToolProvider.requestedState!;
+  assert.equal(requested("local_update_status", { issueId: "BOARD-1", status: "Done" }), "Done");
+  assert.equal(requested("local_comment", { issueId: "BOARD-1", status: "Done" }), null);
+  assert.equal(requested("local_update_status", null), null);
 });

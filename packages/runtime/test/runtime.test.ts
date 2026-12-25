@@ -16,6 +16,7 @@ import {
   runtimeAdapters,
   slotKey,
 } from "@lorenz/cli";
+import { AcceptanceExhaustedError } from "@lorenz/agent-runner";
 import { registerLinearTracker } from "@lorenz/linear-tracker";
 import {
   createState,
@@ -38,6 +39,7 @@ import type {
   WorkflowDefinition,
 } from "@lorenz/cli";
 import type {
+  AcceptanceReport,
   ClockPort,
   TrackerIssueEventPage,
   TrackerIssueEventQuery,
@@ -1178,7 +1180,7 @@ test("runtime finishes a failed run when a failure-path pre-finish snapshot woul
   );
 });
 
-test("runtime schedules continuation retry after normal worker exit even when issue is inactive", async () => {
+test("runtime does not schedule continuation retry after normal worker exit when issue is inactive", async () => {
   const issue = issueFixture("issue-inactive-continuation", "MT-INACTIVE-CONTINUATION");
   const doneIssue: Issue = { ...issue, state: "Done", stateType: "completed" };
   const runtime = new LorenzRuntime(
@@ -1197,15 +1199,10 @@ test("runtime schedules continuation retry after normal worker exit even when is
     }),
   );
 
-  const beforeRun = Date.now();
   await runtime.pollOnce({ waitForRuns: true });
 
-  const retry = runtime.snapshot().retrying[0];
-  assert.ok(retry);
-  assert.equal(retry.issueIdentifier, "MT-INACTIVE-CONTINUATION");
-  assert.equal(retry.attempt, 1);
-  const delayMs = new Date(retry.dueAtIso).getTime() - beforeRun;
-  assert.ok(delayMs >= 900 && delayMs <= 1_500);
+  assert.equal(runtime.snapshot().retrying.length, 0);
+  assert.ok(runtime.snapshot().recentEvents.some((event) => event.type === "workspace_cleanup"));
 });
 
 test("runtime refetches before dispatch and skips stale or missing issues", async () => {
@@ -2238,6 +2235,7 @@ test("runtime reconciles stalled runs from the orchestrator poll loop", async ()
   const root = await tempDir("lorenz-runtime-stall");
   const workflow = workflowFixture(root);
   workflow.settings.agents.codex.stallTimeoutMs = 50;
+  workflow.settings.agent.maxRetryAttempts = 0;
   const workspace = await createWorkspaceForIssue(workflow.settings, issue);
   const orchestrator = new Orchestrator(workflow.settings);
   let aborted = false;
@@ -2281,9 +2279,11 @@ test("runtime reconciles stalled runs from the orchestrator poll loop", async ()
 
     const snapshot = runtime.snapshot();
     assert.equal(snapshot.running.length, 0);
-    assert.equal(snapshot.runHistory[0]?.outcome, "stalled");
-    assert.equal(snapshot.retrying[0]?.attempt, 1);
+    assert.equal(snapshot.runHistory[0]?.outcome, "exhausted");
+    assert.equal(snapshot.retrying.length, 0);
+    assert.equal(snapshot.exhausted?.[0]?.attempts, 1);
     assert.ok(snapshot.recentEvents.some((event) => event.type === "run_stalled"));
+    assert.ok(snapshot.recentEvents.some((event) => event.type === "run_exhausted"));
   } finally {
     runtime.stop();
   }
@@ -2473,7 +2473,7 @@ test("runtime does not stall a stale ensemble slot snapshot after its runner com
       workspace: path.join(root, "workspace-1"),
       turnCount: 1,
       agentKind: "codex",
-      finalIssue: { ...issue, state: { name: "Todo", type: "unstarted" } },
+      finalIssue: { ...issue, state: "Todo", stateType: "unstarted" },
     });
     await stallPoll;
     await waitFor(
@@ -3460,7 +3460,7 @@ test("runtime reconciliation removes terminal retry workspaces before polling", 
 
   const orchestrator = new Orchestrator(workflow.settings);
   assert.ok(await orchestrator.claimAsync(activeIssue));
-  await orchestrator.finishAsync(activeIssue.id, 0, true);
+  await orchestrator.finishAsync(activeIssue.id, 0, { remainsActive: true });
   const cleanupIssues: Array<Issue | undefined> = [];
 
   const runtime = new LorenzRuntime(
@@ -3699,11 +3699,148 @@ test("runtime records failed attempts as retryable work and keeps polling", asyn
   snapshot = runtime.snapshot();
   assert.equal(attempts, 2);
   assert.equal(snapshot.runHistory[0]?.outcome, "success");
-  assert.equal(snapshot.retrying[0]?.attempt, 1);
+  assert.equal(snapshot.retrying.length, 0);
 
   await runtime.pollOnce({ waitForRuns: true });
   snapshot = runtime.snapshot();
   assert.equal(snapshot.retrying.length, 0);
+});
+
+test("runtime exposes terminal exhaustion and does not redispatch active work", async () => {
+  const issue = issueFixture("issue-exhausted", "MT-EXHAUSTED");
+  const workflow = workflowFixture();
+  workflow.settings.agent.maxRetryAttempts = 0;
+  const orchestrator = new Orchestrator(workflow.settings);
+  let attempts = 0;
+  const runtime = new LorenzRuntime(
+    runtimeOptions({
+      workflow,
+      orchestrator,
+      client: {
+        fetchCandidateIssues: async () => [issue],
+        fetchIssuesByIds: async () => [issue],
+      },
+      runner: async () => {
+        attempts += 1;
+        throw new Error("agent exited: terminal failure");
+      },
+    }),
+  );
+
+  await runtime.pollOnce({ waitForRuns: true });
+  let snapshot = runtime.snapshot();
+  assert.equal(attempts, 1);
+  assert.equal(snapshot.retrying.length, 0);
+  assert.equal(snapshot.exhausted?.[0]?.issueIdentifier, "MT-EXHAUSTED");
+  assert.equal(snapshot.runHistory[0]?.outcome, "exhausted");
+  assert.ok(snapshot.recentEvents.some((event) => event.type === "run_failed"));
+  assert.ok(snapshot.recentEvents.some((event) => event.type === "run_exhausted"));
+
+  await runtime.pollOnce({ waitForRuns: true });
+  snapshot = runtime.snapshot();
+  assert.equal(attempts, 1);
+  assert.equal(snapshot.exhausted?.length, 1);
+});
+
+test("runtime re-arms exhausted work when an operator moves it to another active state", async () => {
+  let issue = issueFixture("issue-rearm", "MT-REARM");
+  const workflow = workflowFixture();
+  workflow.settings.agent.maxRetryAttempts = 0;
+  workflow.settings.tracker.activeStates = ["In Progress", "Rework"];
+  issue = { ...issue, state: "In Progress", stateType: "started" };
+  let attempts = 0;
+  const runtime = new LorenzRuntime(
+    runtimeOptions({
+      workflow,
+      client: {
+        fetchCandidateIssues: async () => [issue],
+        fetchIssuesByIds: async () => [issue],
+      },
+      runner: async () => {
+        attempts += 1;
+        throw new Error("agent exited: terminal failure");
+      },
+    }),
+  );
+
+  await runtime.pollOnce({ waitForRuns: true });
+  await runtime.pollOnce({ waitForRuns: true });
+  assert.equal(attempts, 1);
+
+  issue = { ...issue, state: "Rework" };
+  await runtime.pollOnce({ waitForRuns: true });
+  assert.equal(attempts, 2);
+  assert.ok(runtime.snapshot().recentEvents.some((event) => event.type === "run_rearmed"));
+});
+
+test("runtime re-arms exhausted work when an authorized human message arrives", async () => {
+  const issue = issueFixture("issue-rearm-event", "MT-REARM-EVENT");
+  const workflow = pushWorkflowFixture();
+  workflow.settings.agent.maxRetryAttempts = 0;
+  let onChange: ((change?: TrackerChange) => void) | null = null;
+  let attempts = 0;
+  const runtime = new LorenzRuntime(
+    runtimeOptions({
+      workflow,
+      client: {
+        fetchCandidateIssues: async () => [issue],
+        fetchIssuesByIds: async () => [issue],
+        fetchIssueEvents: async () => ({ events: [], hasMore: false }),
+        watch: (listener) => {
+          onChange = listener;
+          return { close: () => {} };
+        },
+      },
+      runner: async () => {
+        attempts += 1;
+        throw new Error("agent exited: terminal failure");
+      },
+    }),
+  );
+  const push = (authorizedForSteering: boolean): void =>
+    onChange!({
+      issueEvents: {
+        issueId: issue.id,
+        events: [{ authorizedForSteering, ts: "11.0", author: "ryan", text: "try again" }],
+      },
+    });
+
+  void runtime.start({ once: false });
+  try {
+    await waitFor(() => onChange !== null && runtime.snapshot().exhausted?.length === 1, 1_000);
+    push(false);
+    await settle();
+    assert.equal(attempts, 1);
+    push(true);
+    await waitFor(() => attempts === 2, 1_000);
+  } finally {
+    runtime.stop();
+  }
+});
+
+test("runtime tells the runner which attempt it is on", async () => {
+  const issue = issueFixture("issue-attempt", "MT-ATTEMPT");
+  const workflow = workflowFixture();
+  workflow.settings.agent.maxRetryAttempts = 2;
+  workflow.settings.agent.maxRetryBackoffMs = 1;
+  const seen: Array<number | null | undefined> = [];
+  const runtime = new LorenzRuntime(
+    runtimeOptions({
+      workflow,
+      client: {
+        fetchCandidateIssues: async () => [issue],
+        fetchIssuesByIds: async () => [issue],
+      },
+      runner: async (input) => {
+        seen.push(input.attempt);
+        throw new Error("agent exited: failure");
+      },
+    }),
+  );
+  await runtime.pollOnce({ waitForRuns: true });
+  await waitFor(() => runtime.snapshot().exhausted?.length === 1, 2_000);
+  runtime.stop();
+  assert.deepEqual(seen, [null, 1, 2]);
 });
 
 test("runtime retries aged-out tracked issues refreshed by reconciliation", async () => {
@@ -3869,11 +4006,7 @@ test("runtime schedules retry refresh timers independently of the poll cadence",
   assert.equal(runtime.snapshot().retrying[0]?.attempt, 1);
 
   await waitFor(() => attempts === 2, 3_000);
-  let snapshot = runtime.snapshot();
-  assert.equal(snapshot.retrying[0]?.attempt, 1);
-
-  await waitFor(() => runtime.snapshot().retrying.length === 0, 3_000);
-  snapshot = runtime.snapshot();
+  const snapshot = runtime.snapshot();
   assert.equal(snapshot.retrying.length, 0);
   assert.equal(snapshot.runHistory[0]?.outcome, "success");
   assert.equal(
@@ -6523,3 +6656,170 @@ async function fileExists(filePath: string): Promise<boolean> {
     throw error;
   }
 }
+
+test("an acceptance failure parks the issue at once and keeps its evidence", async () => {
+  const issue = issueFixture("issue-acceptance", "MT-ACCEPTANCE");
+  const workflow = workflowFixture();
+  workflow.settings.agent.maxRetryAttempts = 5;
+  const report: AcceptanceReport = {
+    phase: "exhausted",
+    round: 3,
+    maxRounds: 3,
+    checks: [{ name: "tests", passed: false, exitCode: 1, durationMs: 10, output: "1 failed" }],
+    review: null,
+    revision: "abc123",
+    dirty: false,
+  };
+  const moved: string[] = [];
+  const runtime = new LorenzRuntime(
+    runtimeOptions({
+      workflow,
+      client: {
+        fetchCandidateIssues: async () => [issue],
+        fetchIssuesByIds: async () => [issue],
+        transitionIssue: async (issueId, state) => {
+          moved.push(`${issueId}:${state}`);
+        },
+      },
+      runner: async (input) => {
+        await input.transitionIssue?.(input.issue, "In Progress");
+        input.onUpdate?.({ type: "acceptance", message: report });
+        throw new AcceptanceExhaustedError(report);
+      },
+    }),
+  );
+
+  await runtime.pollOnce({ waitForRuns: true });
+  runtime.stop();
+  const snapshot = runtime.snapshot();
+  assert.deepEqual(moved, ["issue-acceptance:In Progress"]);
+  assert.equal(snapshot.retrying.length, 0);
+  assert.match(snapshot.exhausted?.[0]?.error ?? "", /acceptance_exhausted/);
+  assert.deepEqual(snapshot.runHistory[0]?.acceptance, report);
+  assert.ok(
+    snapshot.recentEvents.some((event) =>
+      event.message.includes("MT-ACCEPTANCE acceptance exhausted (round 3/3): failed tests"),
+    ),
+  );
+});
+
+test("acceptance refuses to start on a tracker that cannot move issues", async () => {
+  const workflow = workflowFixture();
+  workflow.settings.acceptance = {
+    state: "In Review",
+    acceptedState: "Done",
+    reworkState: "In Progress",
+    maxRounds: 3,
+    checks: [{ name: "tests", run: "true", timeoutMs: 1_000 }],
+    review: null,
+  };
+  let dispatched = false;
+  const runtime = new LorenzRuntime(
+    runtimeOptions({
+      workflow,
+      client: {
+        fetchCandidateIssues: async () => [issueFixture("issue-1", "MT-1")],
+        fetchIssuesByIds: async () => [],
+      },
+      runner: async () => {
+        dispatched = true;
+        throw new Error("unreachable");
+      },
+    }),
+  );
+  await runtime.pollOnce({ waitForRuns: true }).catch(() => undefined);
+  runtime.stop();
+  assert.equal(dispatched, false);
+  assert.match(runtime.snapshot().poll.lastError ?? "", /cannot move issues/);
+});
+
+test.each([
+  ["Done", "completed", "success", undefined],
+  ["Cancelled", "canceled", "canceled", "stopped: terminal"],
+] as const)(
+  "a run cut short because its issue moved to %s still appears in history",
+  async (state, stateType, outcome, error) => {
+    let issue = issueFixture("issue-cut-short", "MT-CUT-SHORT");
+    let started = false;
+    const runtime = new LorenzRuntime(
+      runtimeOptions({
+        workflow: workflowFixture(),
+        client: {
+          fetchCandidateIssues: async () => (started ? [] : [issue]),
+          fetchIssuesByIds: async () => [issue],
+        },
+        runner: async (input) => {
+          started = true;
+          return new Promise((_resolve, reject) => {
+            input.abortSignal?.addEventListener("abort", () =>
+              reject(new Error("agent_run_aborted")),
+            );
+          });
+        },
+      }),
+    );
+
+    await runtime.pollOnce();
+    await waitFor(() => started, 1_000);
+    issue = { ...issue, state, stateType };
+    await runtime.pollOnce();
+    runtime.stop();
+
+    const history = runtime.snapshot().runHistory;
+    assert.equal(history.length, 1);
+    assert.equal(history[0]?.outcome, outcome);
+    assert.equal(history[0]?.state, state);
+    assert.equal(history[0]?.error, error);
+  },
+);
+
+test("a run whose work was accepted is left to finish by itself", async () => {
+  let issue = issueFixture("issue-accepted", "MT-ACCEPTED");
+  let finish: (() => void) | undefined;
+  let aborted = false;
+  const runtime = new LorenzRuntime(
+    runtimeOptions({
+      workflow: workflowFixture(),
+      client: {
+        fetchCandidateIssues: async () => (finish ? [] : [issue]),
+        fetchIssuesByIds: async () => [issue],
+      },
+      runner: async (input) => {
+        input.abortSignal?.addEventListener("abort", () => {
+          aborted = true;
+        });
+        input.onUpdate?.({
+          type: "acceptance",
+          message: {
+            phase: "accepted",
+            round: 1,
+            maxRounds: 3,
+            checks: [],
+            review: null,
+            revision: null,
+            dirty: false,
+          },
+        });
+        issue = { ...issue, state: "Done", stateType: "completed" };
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        return { workspace: "/tmp/ws", turnCount: 1, agentKind: "codex", finalIssue: issue };
+      },
+    }),
+  );
+
+  await runtime.pollOnce();
+  await waitFor(
+    () => finish !== undefined && runtime.snapshot().running[0]?.acceptance !== undefined,
+    1_000,
+  );
+  await runtime.pollOnce();
+  assert.equal(aborted, false);
+  assert.equal(runtime.snapshot().runHistory.length, 0);
+
+  finish?.();
+  await waitFor(() => runtime.snapshot().runHistory.length === 1, 1_000);
+  runtime.stop();
+  assert.equal(runtime.snapshot().runHistory[0]?.outcome, "success");
+});

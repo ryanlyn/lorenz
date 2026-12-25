@@ -83,7 +83,7 @@ A first `Ctrl+C` (`SIGINT`) or `SIGTERM` starts a graceful stop: the runtime fin
 
 ```sh
 lorenz runs                    # recent run history
-lorenz runs --failed           # only failed and stalled runs
+lorenz runs --failed           # only failed, stalled and exhausted runs
 lorenz runs --issue ENG-42     # runs for one issue
 lorenz runs --id <runId>       # one run plus its related attempts
 lorenz runs --cost             # token and cost summary by agent
@@ -97,7 +97,7 @@ The filters map directly to query parameters on `GET /api/v1/runs` and select wh
 | Flag           | View      | Shows                                                                                      |
 | -------------- | --------- | ------------------------------------------------------------------------------------------ |
 | (none)         | `runs`    | Run history table plus totals by outcome.                                                  |
-| `--failed`     | `runs`    | Runs whose outcome is `failed` or `stalled`.                                               |
+| `--failed`     | `runs`    | Runs whose outcome is `failed`, `stalled` or `exhausted`.                                          |
 | `--issue <id>` | `runs`    | Runs matching an issue identifier or id.                                                   |
 | `--id <runId>` | `run`     | One run with session, worker, workspace, last event, failure reason, and related attempts. |
 | `--cost`       | `cost`    | Per-agent token totals and a top-runs table.                                               |

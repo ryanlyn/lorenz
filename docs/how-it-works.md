@@ -87,6 +87,13 @@ ride the same ACP path. The bridge contract, including how Lorenz normalizes eac
 into session-cumulative token totals, is in [agents/acp-bridges.md](agents/acp-bridges.md), with
 per-agent specifics in [agents/codex.md](agents/codex.md) and [agents/claude.md](agents/claude.md).
 
+## Who decides the work is done
+
+By default the agent moves its own issue to a terminal state. With an `acceptance` block, the agent
+proposes and Lorenz decides: it runs the configured checks, gets a review from a separate agent
+session, returns problems to the implementer for a limited number of rounds, and closes the issue
+itself with the evidence attached. See [features/acceptance.md](features/acceptance.md).
+
 ## Reconciliation keeps the world honest
 
 Lorenz never trusts its in-memory state as the source of truth about issues. Every tick it re-fetches

@@ -237,3 +237,14 @@ test("memoryIssuesFromEnv throws when JSON is not an array", () => {
 
   assert.throws(() => memoryIssuesFromEnv(env), /must be a JSON array/);
 });
+
+test("memory tracker transitions issues for the acceptance gate", async () => {
+  const client = new MemoryTrackerClient([
+    { id: "1", identifier: "MEM-1", title: "T", state: "In Review", stateType: "started" },
+  ]);
+  await client.transitionIssue("1", "Done");
+  const [issue] = await client.fetchIssuesByIds(["1"]);
+  assert.equal(issue?.state, "Done");
+  assert.equal(issue?.stateType, "completed");
+  await assert.rejects(() => client.transitionIssue("2", "Done"), /not found/);
+});

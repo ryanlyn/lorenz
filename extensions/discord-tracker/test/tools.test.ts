@@ -4,6 +4,7 @@ import { test } from "vitest";
 import { BOT_ID, CHANNEL_ID, USER_ID, message, parseDiscordConfig } from "./helpers.js";
 
 import {
+  DiscordTrackerClient,
   InMemoryDiscordTransport,
   executeDiscordTool,
   type DiscordUser,
@@ -266,4 +267,21 @@ test("comments cannot forge authoritative status records", async () => {
   );
   assert.equal(chunked.success, false);
   assert.deepEqual(transport.postedMessages, []);
+});
+
+test("the Discord client moves and comments on tracked issues for the acceptance gate", async () => {
+  const root = message({ id: "723456789012345678" });
+  const transport = new InMemoryDiscordTransport([root]);
+  const client = new DiscordTrackerClient(parseDiscordConfig(), transport);
+  const issueId = `${CHANNEL_ID}:${root.id}`;
+
+  await client.commentIssue(issueId, "Lorenz acceptance: passed");
+  await client.transitionIssue(issueId, "Done");
+
+  assert.deepEqual(
+    transport.postedMessages.map((posted) => posted.body),
+    ["Lorenz acceptance: passed", "status: Done"],
+  );
+  await assert.rejects(() => client.transitionIssue(issueId, "Shipped"), /unknown status/);
+  await assert.rejects(() => client.commentIssue("nonsense", "x"), /invalid Discord issue id/);
 });

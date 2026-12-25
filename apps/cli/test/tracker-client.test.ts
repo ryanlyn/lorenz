@@ -214,3 +214,19 @@ test("shipped WORKFLOW.chat.md selects Discord and keeps a switchable Slack bund
   assert.match(prose, /slack_read_thread/);
   assert.notMatch(prose, /stop and ask the user to configure Linear/i);
 });
+
+test("the verified workflow hands work to a reviewer from another vendor", async () => {
+  const raw = await readFile(
+    path.resolve(import.meta.dirname, "../../../WORKFLOW.verified.md"),
+    "utf8",
+  );
+  const settings = parseConfig(frontmatter(raw), {});
+
+  assert.deepEqual(settings.tracker.activeStates, ["Todo", "In Progress", "In Review"]);
+  assert.equal(settings.acceptance?.reworkState, "In Progress");
+  assert.equal(settings.acceptance?.acceptedState, "Done");
+  assert.equal(settings.acceptance?.checks[0]?.run, "mise run check");
+  assert.equal(settings.agent.kind, "codex");
+  assert.equal(settings.acceptance?.review?.agent, "claude");
+  assert.match(body(raw), /move it to `In Review` again/);
+});

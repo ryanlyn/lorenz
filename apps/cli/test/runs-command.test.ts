@@ -74,13 +74,21 @@ test("runs command queries the observability API and renders a run table", async
     response.end(
       JSON.stringify({
         view: "runs",
-        summary: { total: 1, running: 0, success: 0, failed: 1, stalled: 0, canceled: 0 },
+        summary: {
+          total: 1,
+          running: 0,
+          success: 0,
+          failed: 0,
+          stalled: 0,
+          canceled: 0,
+          exhausted: 1,
+        },
         runs: [
           {
             id: "run-2",
             issue_identifier: "MT-RETRY",
             agent_kind: "codex",
-            outcome: "failed",
+            outcome: "exhausted",
             retry_attempt: 2,
             turn_count: 3,
             tokens: { total_tokens: 15 },
@@ -108,7 +116,7 @@ test("runs command queries the observability API and renders a run table", async
     assert.match(output, /Run History/);
     assert.match(output, /run-2/);
     assert.match(output, /MT-RETRY/);
-    assert.match(output, /failed/);
+    assert.match(output, /exhausted/);
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),
@@ -190,6 +198,14 @@ test("runs command renders cost, retries, run detail, and JSON branches", async 
             last_event: "turn_completed",
             last_event_at: "2026-05-05T00:00:02.000Z",
             failure_reason: null,
+            acceptance: {
+              phase: "accepted",
+              summary: "acceptance accepted (round 2/3)",
+              revision: "abc123",
+              dirty: true,
+              checks: [{ name: "tests", passed: true, duration_ms: 1500 }],
+              review: { verdict: "accept", agent_kind: "codex", findings: [] },
+            },
             log_hints: { lorenz_log_file: "/tmp/lorenz.log" },
           },
           related_runs: [
@@ -231,6 +247,10 @@ test("runs command renders cost, retries, run detail, and JSON branches", async 
     assert.equal(detailOptions.status, "ok");
     const detail = await runRunsCommand(detailOptions.options);
     assert.match(detail, /Run run-2/);
+    assert.match(
+      detail,
+      /revision=abc123 \(uncommitted changes\)\nacceptance accepted \(round 2\/3\)\n {2}pass tests 1s\n {2}accept by codex/,
+    );
     assert.match(detail, /worker=worker-1/);
     assert.match(detail, /Related runs/);
 

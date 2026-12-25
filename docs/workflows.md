@@ -37,6 +37,7 @@ Each top-level section configures one subsystem. The table lists the section, it
 | --- | --- | --- |
 | `tracker` / `trackers` | The issue source to poll and how to dispatch | `tracker.kind` (required), `trackers.<bundle>.provider` (required), `active_states`, `terminal_states`, `dispatch.*` |
 | `agent` / `agents` | Which coding agent runs and its limits | `agent.kind`, `agent.max_turns`, `agent.max_concurrent_agents`, `agents.<kind>.bridge_command` |
+| `acceptance` | How finished work is verified before an issue closes | `state`, `accepted_state`, `checks`, `review` |
 | `workspace` | The per-issue filesystem root and isolation | `workspace.root`, `workspace.isolation` |
 | `hooks` | Shell hooks around the workspace lifecycle | `after_create`, `before_run`, `after_run`, `before_remove`, `timeout_ms` |
 | `worker` | Where agents run: local, SSH hosts, or a pool | `worker.kind`, `worker.ssh_hosts`, `worker.worker_pool.*` |
@@ -232,6 +233,7 @@ and adapt.
 | `WORKFLOW.md` | Local board | Default workflow; no tracker credentials required |
 | `WORKFLOW.linear.md` | Linear | The reference Linear flow: `project_slug`, an `Agent Review` state with an autonomous review protocol, both `codex` and `claude` configured (`claude` with `bypassPermissions`), and a full multi-step prompt with a `## Codex Workpad` comment protocol and a `lorenz-land` handoff |
 | `WORKFLOW.local.md` | Local board | No credentials and no Linear: `tracker.kind: local` with `id_prefix`, the `local_*` tools, and a prompt that reads state through `local_read_issue` |
+| `WORKFLOW.verified.md` | Local board | Verified completion: Codex implements, `mise run check` and a Claude reviewer verify, and Lorenz closes the issue. See [acceptance](features/acceptance.md) |
 | `WORKFLOW.chat.md` | Discord or Slack | Named Discord and Slack bundles in one file, with Discord selected by default and the canonical `WORKFLOW.md` agent configuration |
 
 The other examples show how the prompt body changes with the tracker: each documents its own

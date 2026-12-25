@@ -1,4 +1,4 @@
-import { normalizeIssue } from "@lorenz/issue";
+import { defaultStateType, normalizeIssue } from "@lorenz/issue";
 import {
   defaultTrackerRegistry,
   rejectUnknownOptions,
@@ -42,6 +42,14 @@ export class MemoryTrackerClient implements RuntimeTrackerClient {
     if (!issue) return;
     if (fields.state !== undefined) issue.state = fields.state;
     if (fields.stateType !== undefined) issue.stateType = fields.stateType;
+  }
+
+  async transitionIssue(issueId: string, state: string): Promise<void> {
+    const issue = this.issues.find((candidate) => candidate.id === issueId);
+    if (!issue) throw new Error(`memory issue not found: ${issueId}`);
+    issue.state = state;
+    issue.stateType = defaultStateType(state) ?? issue.stateType;
+    return Promise.resolve();
   }
 
   async fetchIssuesByStates(states: string[]): Promise<Issue[]> {

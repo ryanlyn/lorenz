@@ -4,6 +4,22 @@ A catalog of the capabilities you turn on in `WORKFLOW.md` to shape how Lorenz d
 
 Everything below is opt-in through the YAML front matter of a single repository-owned `WORKFLOW.md`. The runtime re-reads that file before each poll, so most of these switches take effect without a restart. See [workflow hot-reload](workflow-hot-reload.md) for the exceptions.
 
+## Acceptance
+
+Have Lorenz verify finished work before the issue closes. It runs your checks, gets a review from a separate agent, sends problems back for a limited number of rounds, and closes the issue itself with the evidence attached.
+
+```yaml
+acceptance:
+  state: In Review
+  accepted_state: Done
+  checks:
+    - run: pnpm test
+  review:
+    agent: claude
+```
+
+Off by default. See [acceptance](acceptance.md).
+
 ## Context ensembles
 
 Run several independent agents on the same issue and pick the best result. Each issue gets `agent.ensemble_size` parallel slots; an agent claims one slot, and the slots are tracked independently so one stall or failure does not sink the others.
@@ -55,7 +71,7 @@ This capability has no dedicated page of its own; [dispatch.md](../dispatch.md) 
 
 ## Run history
 
-Watch what each agent is doing and what it did, without requiring a database. The runtime keeps the last 20 events and the last 50 run-history entries in memory and merges them into one `RuntimeSnapshot` that feeds the TUI, the web dashboard, and the HTTP API. Run-history outcomes are `success`, `failed`, and `stalled`.
+Watch what each agent is doing and what it did, without requiring a database. The runtime keeps the last 20 events and the last 50 run-history entries in memory and merges them into one `RuntimeSnapshot` that feeds the TUI, the web dashboard, and the HTTP API. Run-history outcomes are `success`, `failed`, `stalled`, `canceled`, and `exhausted`.
 
 The dashboard and snapshot surface are on by default:
 

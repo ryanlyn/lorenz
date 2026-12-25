@@ -39,4 +39,12 @@ export class LocalTrackerClient implements RuntimeTrackerClient {
   async fetchIssuesByStates(states: string[]): Promise<Issue[]> {
     return this.store.byStatus(states);
   }
+
+  async transitionIssue(issueId: string, state: string): Promise<void> {
+    await this.store.updateStatus(issueId, state);
+  }
+
+  async commentIssue(issueId: string, body: string): Promise<void> {
+    await this.store.appendComment(issueId, body);
+  }
 }

@@ -18,7 +18,13 @@ import {
   statusEmojiMap,
   stripLeadingMention,
 } from "./mapping.js";
-import { mirrorStatusReaction, trackDiscordMessage, updateDiscordStatus } from "./operations.js";
+import {
+  ensureIssueThread,
+  mirrorStatusReaction,
+  requireTrackedMessage,
+  trackDiscordMessage,
+  updateDiscordStatus,
+} from "./operations.js";
 import { discordTrackerOptions } from "./options.js";
 import { stateFromThread } from "./threadState.js";
 import type { DiscordInteraction, DiscordMessage, DiscordTransport } from "./transport.js";
@@ -152,6 +158,20 @@ export class DiscordTrackerClient implements RuntimeTrackerClient {
       return issues.filter((issue) => wanted.has(issue.state.trim().toLowerCase()));
     }
     return this.fetchIssuesByStates(this.settings.tracker.activeStates);
+  }
+
+  async transitionIssue(issueId: string, state: string): Promise<void> {
+    const parts = splitIssueId(issueId);
+    if (!parts) throw new Error(`invalid Discord issue id '${issueId}'`);
+    const outcome = await updateDiscordStatus(this.settings, this.transport, ...parts, state);
+    if (!outcome.ok) throw new Error(outcome.message);
+  }
+
+  async commentIssue(issueId: string, body: string): Promise<void> {
+    const parts = splitIssueId(issueId);
+    if (!parts) throw new Error(`invalid Discord issue id '${issueId}'`);
+    const root = await requireTrackedMessage(this.settings, this.transport, ...parts);
+    await this.transport.postThreadMessage(await ensureIssueThread(this.transport, root), body);
   }
 
   async acknowledgeIssue(issue: Issue): Promise<boolean> {
