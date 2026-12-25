@@ -6,11 +6,25 @@
 
 </div>
 
-Originated from [OpenAI Symphony](https://openai.com/index/open-source-codex-orchestration-symphony/), **Lorenz** lets you declare work on a tracker (in-memory, Obsidian markdown files, Linear, Jira, Slack, Discord) and manages the dispatch, execution, and convergence of concurrent agent sessions until they reach a specified terminal state. It is harness-agnostic through the [Agent-Client Protocol](https://agentclientprotocol.com/get-started/introduction), running agents on local machines, static SSH boxes, or (experimental) cloud-brokered VMs.
+Originated from [OpenAI Symphony](https://openai.com/index/open-source-codex-orchestration-symphony/), **Lorenz** lets you declare work on a tracker (in-memory, Obsidian markdown files, Linear, Jira, Slack, Discord) and manages the dispatch, execution, and convergence of concurrent agent sessions until they reach a specified terminal state. It can verify finished work before an issue closes: your checks run, a separate agent reviews the change, and Lorenz closes the issue with the evidence attached. It is harness-agnostic through the [Agent-Client Protocol](https://agentclientprotocol.com/get-started/introduction), running agents on local machines, static SSH boxes, or (experimental) cloud-brokered VMs.
 
 ## Features
 
 <table>
+<tr>
+<td width="50%" valign="top">
+
+**[Verified completion](docs/features/acceptance.md)**<br>
+Checks and an independent reviewer decide when work is done, not the agent that wrote it.
+
+</td>
+<td width="50%" valign="top">
+
+**Bounded by default**<br>
+Retries and repair rounds have limits. Work that hits one waits for a person.
+
+</td>
+</tr>
 <tr>
 <td width="50%" valign="top">
 
@@ -107,6 +121,8 @@ The published documentation site is at **[ryanlyn.github.io/lorenz](https://ryan
 
 - [Getting started](./docs/getting-started.md) - install, write a `WORKFLOW.md`, run your first issue.
 - [How it works](./docs/how-it-works.md) - the polling, dispatch, and run lifecycle.
+- [Acceptance](./docs/features/acceptance.md) - verify finished work before an issue closes.
+- [Direction](./docs/roadmap/index.md) - what Lorenz is for now that agents and trackers orchestrate themselves.
 - [Configuration reference](./docs/reference/configuration.md) - every front-matter key, default, and meaning.
 - [Trackers](./docs/trackers/index.md) - Linear, Jira, Slack, Discord, local, and memory sources of issues.
 - [CLI](./docs/cli.md) - commands, flags, and run history.
@@ -222,7 +238,7 @@ evidence stay at the workspace root.
 
 ### Compatibility Contracts
 
-The checked-in workflow files (`WORKFLOW.md`, `WORKFLOW.local.md`, `WORKFLOW.linear.md`, and `WORKFLOW.chat.md`) are executable fixtures.
+The checked-in workflow files (`WORKFLOW.md`, `WORKFLOW.local.md`, `WORKFLOW.linear.md`, `WORKFLOW.chat.md`, and `WORKFLOW.verified.md`) are executable fixtures.
 `pnpm test` guards workflow docs, prompt rendering, dashboard snapshots, runtime behavior, and CLI
 documentation. Update the fixture and the matching test together when the public contract changes.
 

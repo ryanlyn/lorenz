@@ -26,7 +26,7 @@ a closed set. See [../agents/index.md](../agents/index.md) and
 
 **Continuation turn** - the retry Lorenz schedules after a clean agent exit while work remains
 active, distinct from a failure retry. It uses a fixed backoff near 1000ms and consumes the same
-bounded retry budget as failures, dead sessions, and stalls. See
+bounded retry budget as failures and stalls. See
 [../agent-orchestrator.md](../agent-orchestrator.md) and
 [workflow-prompt.md](workflow-prompt.md) for the continuation prompt.
 

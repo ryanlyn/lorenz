@@ -43,7 +43,7 @@ The retry scheduler fires off the poll cadence to wake an issue when its backoff
 | `retry_timer_due` | A per-issue retry timer's monotonic deadline elapsed. | The issue is due; the scheduler nudges a poll so eligibility re-checks it. |
 | `retry_timer_error` | The poll triggered by a due timer threw. | The retry-driven poll failed; the timer's work did not complete. |
 
-Backoff is purely exponential on attempt count: a `continuation` retry is a fixed `1000ms`; a `failure` retry is `10000 * 2^(attempt-1)`, capped at `agent.max_retry_backoff_ms` (default `300000`). Both consume the shared `agent.max_retry_attempts` budget, as do stalls and dead sessions. Capacity deferrals do not consume it. Timers fire 5ms after the computed deadline (`RETRY_SCHEDULER_SYNC_DELAY_MS`) so the issue is reliably due when the poll re-evaluates it. There is no Retry-After or 429-driven backoff anywhere in this path.
+Backoff is purely exponential on attempt count: a `continuation` retry is a fixed `1000ms`; a `failure` retry is `10000 * 2^(attempt-1)`, capped at `agent.max_retry_backoff_ms` (default `300000`). Both consume the shared `agent.max_retry_attempts` budget, as do stalls. Capacity deferrals do not consume it. Timers fire 5ms after the computed deadline (`RETRY_SCHEDULER_SYNC_DELAY_MS`) so the issue is reliably due when the poll re-evaluates it. There is no Retry-After or 429-driven backoff anywhere in this path.
 
 ### Reconcile and workspace
 
@@ -85,7 +85,7 @@ poll cadence; they only nudge an immediate poll when available.
 
 ### Agent turn
 
-These 17 names are `AGENT_UPDATE_TYPES`, reused verbatim inside `RUNTIME_EVENT_TYPES`. The ACP executor produces them as it drives one bridge subprocess (Codex or Claude) through a turn. They are the trace stream.
+These 18 names are `AGENT_UPDATE_TYPES`, reused verbatim inside `RUNTIME_EVENT_TYPES`. The ACP executor produces them as it drives one bridge subprocess (Codex or Claude) through a turn. They are the trace stream.
 
 | Event | When it fires | Signals |
 | --- | --- | --- |
@@ -105,6 +105,7 @@ These 17 names are `AGENT_UPDATE_TYPES`, reused verbatim inside `RUNTIME_EVENT_T
 | `process_exit` | The bridge subprocess exited. | The child process ended. |
 | `fs_write` | The agent wrote a file through the sandboxed client fs (local runs only). | A workspace-scoped file write occurred. |
 | `hook_execution` | A workspace lifecycle hook ran. | Carries a `HookExecutionMessage` (`started`/`completed`/`failed`). |
+| `acceptance` | A verification step started or finished. Emitted by the agent runner, not the bridge. | Carries an `AcceptanceReport` (`phase`, `round`, `checks`, `review`, `revision`). See [acceptance](../features/acceptance.md). |
 | `session_notification` | The bridge streamed an ACP session update. | Wraps the ACP `sessionUpdate` kinds below. Resets the stall timer. |
 
 `session_notification` carries the streaming sub-kinds the trace parser reads: `agent_message_chunk`, `user_message_chunk`, `agent_thought_chunk`, `tool_call`, and `tool_call_update`. `usage_update` also rides this channel. The parser coalesces message/thought chunks and pairs `tool_call` with `tool_call_update` by `toolCallId`.
@@ -190,7 +191,7 @@ The coordinator maps every no-capacity reason (`acquire_timeout`, `spend_cap`, `
 The same name can reach different consumers, and many runtime events never reach the UI at all.
 
 - **Snapshot `recentEvents`** holds the last 20 `RuntimeEvent`s (hard cap in `ProjectionActor`). This is what the TUI, web dashboard, and HTTP API read. Only `RuntimeEventType` members appear here.
-- **Run history** holds the last 50 entries, each with an `outcome` from `RUNTIME_RUN_OUTCOMES`: `success`, `failed`, `stalled`, `canceled`. The runtime records only `success`, `failed`, and `stalled`; `canceled` is defined but unused today (reconciliation cleans up without writing a history outcome).
+- **Run history** holds the last 50 entries, each with an `outcome` from `RUNTIME_RUN_OUTCOMES`: `success`, `failed`, `stalled`, `canceled`, `exhausted`. A run that reconciliation stops is recorded as `success` when its issue was completed, otherwise as `canceled` with a `stopped: <reason>` error.
 - **Trace files** receive one line per `AgentUpdate`, written to `<server.trace_dir>/<issueId>/trace.jsonl`. The trace parser drops eight raw types entirely (`rate_limit`, `workspace_prepared`, `session_started`, `process_exit`, `stderr`, `fs_write`, `approval_auto_approved`, `approval_required`); they still count toward the watcher's line summary. The dashboard's trace timeline maps lines to its own `DisplayEvent` kinds (`thought`, `message`, `tool_call`, `turn_started`, `turn_completed`, `turn_failed`, `notification`, `unknown`).
 - **Daemon log** (`logging.log_file`) receives the worker-pool/driver log events. These never enter `recentEvents`.
 

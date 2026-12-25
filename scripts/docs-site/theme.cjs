@@ -30,7 +30,7 @@ const GROUP_ORDER = [
   'Features',
   'Extensions',
   'Reference',
-  'Roadmap',
+  'Direction',
 ]
 
 function orderedNav(nav) {

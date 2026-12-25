@@ -95,13 +95,14 @@ export interface AgentExecutor {
     workerHost?: string | null | undefined;
     issue?: Issue;
     settings: Settings;
+    tools?: "mounted" | "none";
     onUpdate?: (update: AgentUpdate) => void;
   }): Promise<AgentSession>;
   runTurn(session: AgentSession, prompt: string, issue?: Issue): Promise<AgentUpdate[]>;
 }
 ```
 
-`startSession` spawns the process and prepares it for the first turn. `onUpdate` receives every event as it arrives. `workerHost` is non-null when the run is placed on a remote worker, so your executor must decide local versus remote execution from this field. `runTurn` sends one prompt and resolves with all `AgentUpdate` events produced during that turn; the same events also stream through `onUpdate`.
+`startSession` spawns the process and prepares it for the first turn. `onUpdate` receives every event as it arrives. `workerHost` is non-null when the run is placed on a remote worker, so your executor must decide local versus remote execution from this field. `tools: "none"` asks for a session with no Lorenz tools, which acceptance uses for its reviewer. `runTurn` sends one prompt and resolves with all `AgentUpdate` events produced during that turn; the same events also stream through `onUpdate`.
 
 ### `AgentSession`
 

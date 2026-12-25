@@ -74,7 +74,7 @@ A dispatch slot moves through a small state machine. The orchestrator owns every
 - **Retry pending.** A `RetryEntry` in `retryAttempts`. The slot is eligible again only once its monotonic deadline passes.
 - **Exhausted.** An `ExhaustedEntry` records the terminal attempt count and reason. The slot stays undispatchable until the issue leaves active scope.
 
-`agent.max_retry_attempts` is the number of retries allowed after the initial run. It defaults to `3`; `0` disables retries. Clean continuations, runner failures, dead ACP sessions, and stalls all advance the same counter. When the next retry would exceed the budget, `finishAsync` writes `exhausted` instead of `retryAttempts`. Capacity-only dispatch deferrals do not consume the budget because no agent run settled. Continuation backoff remains a fixed `1000` ms; failure backoff is `10000 * 2^(attempt - 1)` capped at `agent.max_retry_backoff_ms` (default `300000`).
+`agent.max_retry_attempts` is the number of retries allowed after the initial run. It defaults to `3`; `0` disables retries. Clean continuations, runner failures, and stalls all advance the same counter. When the next retry would exceed the budget, `finishAsync` writes `exhausted` instead of `retryAttempts`. Capacity-only dispatch deferrals do not consume the budget because no agent run settled. Continuation backoff remains a fixed `1000` ms; failure backoff is `10000 * 2^(attempt - 1)` capped at `agent.max_retry_backoff_ms` (default `300000`).
 
 The runtime projects exhaustion consistently: `RuntimeSnapshot.exhausted`, a final run-history outcome of `exhausted`, and a `run_exhausted` event alongside the path event (`run_completed`, `run_failed`, or `run_stalled`). The presenter, dashboard, CLI, and TUI read that same snapshot lane. Reconciliation keeps active exhausted work visible and clears it when the tracker issue becomes inactive, terminal, unrouted, blocked, or missing. Two operator actions re-arm it with a full budget: moving the issue to a different active state, or posting a message on a tracker that delivers authorized issue events. Both emit `run_rearmed`.
 
@@ -157,7 +157,7 @@ Retries do not wait for the next poll. Runtime's `RetryScheduler` (`packages/run
 
 The `reserving` lane is host-less by design and surfaced separately, not folded into `running` with a placeholder host. It is an optional, additive field. The `poll.lastError` and `recentEvents` are the only error surface; there is no persisted error log beyond the optional `appendLogEvent` write to `logging.log_file`.
 
-`RUNTIME_RUN_OUTCOMES` is `['success', 'failed', 'stalled', 'canceled']`, but the runtime never records a `canceled` run-history outcome today: reconciliation calls `cleanupIssueAsync` without writing history. Only `success`, `failed`, and `stalled` reach run history; `canceled` is defined but unused.
+`RUNTIME_RUN_OUTCOMES` is `['success', 'failed', 'stalled', 'canceled', 'exhausted']`. A run that reconciliation stops is recorded too: `success` when its issue reached a completed terminal state, otherwise `canceled` with a `stopped: <reason>` error. A run whose work Lorenz has just [accepted](features/acceptance.md) is left to finish and records its own outcome.
 
 ## Restart Recovery
 

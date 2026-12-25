@@ -90,7 +90,7 @@ The sort is a pure permutation: no issue is added or dropped. The same candidate
 
 ## Retries and backoff
 
-Every settled active run advances one counter shared by continuation, failure, dead-session, and stall paths. `agent.max_retry_attempts` defaults to `3` retries after the initial run; `0` disables retries. When the next retry exceeds that budget, the orchestrator records durable exhaustion instead of another deadline. Two retry kinds exist, with different delays. The math is `retryBackoffMs` in `packages/policies/src/retry.ts`.
+Every settled active run advances one counter shared by continuation, failure, and stall paths. `agent.max_retry_attempts` defaults to `3` retries after the initial run; `0` disables retries. When the next retry exceeds that budget, the orchestrator records durable exhaustion instead of another deadline. Two retry kinds exist, with different delays. The math is `retryBackoffMs` in `packages/policies/src/retry.ts`.
 
 <p align="center"><img src="assets/diagrams/retry-backoff.svg" alt="retry backoff diagram" width="720" style="width:100%;max-width:720px;height:auto" /></p>
 *Continuation retries use a fixed short delay; failure retries grow exponentially until they hit `max_retry_backoff_ms`.*

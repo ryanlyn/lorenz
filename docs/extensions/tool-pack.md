@@ -22,6 +22,7 @@ interface ToolProvider {
   validateOptions?(options: Record<string, unknown>): void;
   toolSpecs(settings: Settings): ToolSpec[];
   executeTool(name: string, input: unknown, context: ToolContext): Promise<ToolResult>;
+  requestedState?(name: string, input: unknown): string | null;
 }
 ```
 
@@ -32,6 +33,7 @@ interface ToolProvider {
 | `validateOptions` | no | Validate this pack's per-pack config slice. Called once at startup by `validateDispatchConfig`. Throw with a `tools.<pack>.<key> ...` message on unknown keys or bad values. |
 | `toolSpecs` | yes | The tools this pack advertises for the given settings. May return `[]`. |
 | `executeTool` | yes | Run one tool the pack declared. Returns a `Promise<ToolResult>`. |
+| `requestedState` | no | The issue state a call would move an issue to, or `null`. Lets Lorenz refuse moves to the accepted state when [acceptance](../features/acceptance.md) is on. Implement it if the pack can change issue state. |
 
 `executeTool` receives a `ToolContext` of two fields:
 

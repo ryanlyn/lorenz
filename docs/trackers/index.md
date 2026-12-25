@@ -77,6 +77,9 @@ into the backend directly.
   `tracker.terminal_states`.
 - `acknowledgeIssue(issue)` is an optional best-effort write started after a successful claim and
   alongside agent setup. Discord uses it to expose `In Progress` immediately.
+- `transitionIssue(issueId, state)` and `commentIssue(issueId, body)` are optional writes that Lorenz uses
+  to record [acceptance](../features/acceptance.md) outcomes. All built-in trackers can transition;
+  all except memory can comment.
 - `watch(onChange)` is an optional push wake-up. Discord Gateway and Slack Socket Mode use it to
   collapse discovery latency without replacing authoritative polling.
 
